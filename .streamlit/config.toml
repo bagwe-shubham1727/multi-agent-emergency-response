@@ -1,0 +1,29 @@
+# Dashboard theme. Streamlit reads this when started from the project root:
+#   .venv/bin/streamlit run dashboard/app.py
+# Triage colours live in dashboard/figures.py (TRIAGE_COLORS) and the situation bar.
+
+[theme]
+base = "light"
+primaryColor = "#1D5FA8"            # signal blue: sliders, toggles, selected tab
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF1F4"
+textColor = "#18212B"
+borderColor = "#D3DAE1"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "0.375rem"
+# Public Sans: the US public-service typeface; one family for text and headings.
+font = "Public Sans:https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Public Sans:https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap, sans-serif"
+headingFontWeights = [700, 600, 600, 600, 600, 600]
+metricValueFontWeight = 600
+linkColor = "#1D5FA8"
+codeTextColor = "#33404D"
+codeBackgroundColor = "#EEF1F4"
+
+[theme.sidebar]
+backgroundColor = "#EEF1F4"
+
+[client]
+# Viewers see no developer menu or Deploy button.
+toolbarMode = "viewer"

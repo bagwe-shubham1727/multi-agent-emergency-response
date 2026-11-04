@@ -598,7 +598,7 @@ def contention_case(
     Raises:
         ProtocolError: If the flagged unit or an incident is unknown.
     """
-    unit = _unit(view, flag.unit_id)
+    unit = unit_by_id(view, flag.unit_id)
     incidents = sorted(set(flag.incident_ids))
     if unknown := [i for i in incidents if i not in needs]:
         raise ProtocolError(f"contention on unknown incidents {unknown}")
@@ -667,7 +667,7 @@ def diversion_case(
     Raises:
         ProtocolError: If the unit or target incident is unknown.
     """
-    unit = _unit(view, request.unit_id)
+    unit = unit_by_id(view, request.unit_id)
     target = needs.get(request.to_incident_id)
     if target is None:
         raise ProtocolError(f"diversion to unknown incident {request.to_incident_id}")
@@ -701,7 +701,7 @@ def diversion_case(
     return CasePlan(case, plans)
 
 
-def _unit(view: PublicView, unit_id: str) -> UnitView:
+def unit_by_id(view: PublicView, unit_id: str) -> UnitView:
     """Returns a unit of the view.
 
     Args:

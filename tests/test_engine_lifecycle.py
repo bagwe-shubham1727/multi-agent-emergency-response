@@ -594,3 +594,13 @@ def test_outcomes_before_the_end_and_apply_after_it_raise() -> None:
     run_to_end(engine)
     with pytest.raises(EngineError):
         engine.apply(DispatchUnit(unit_id="AMB-01", incident_id="INC-01"), ACTOR)
+
+
+@pytest.mark.parametrize("field", ["ambulances", "hospitals", "incidents"])
+def test_duplicate_ids_are_rejected(field: str) -> None:
+    from emergency_sim.engine.state import from_scenario
+
+    scenario = f.tiny_scenario()
+    items = getattr(scenario, field)
+    with pytest.raises(EngineError, match="duplicate"):
+        from_scenario(scenario.model_copy(update={field: (*items, items[0])}))

@@ -21,15 +21,19 @@ from agents import FunctionTool, RunContextWrapper, function_tool
 
 from emergency_sim.domain.agent_io import AllocationInput, DispatchInput, HospitalInput
 from emergency_sim.domain.base import AgentIOModel
-from emergency_sim.domain.enums import AmbulanceType, Triage
+from emergency_sim.domain.enums import AmbulanceType, ResponderCapability, Triage, UnitClass
 from emergency_sim.mas.context import AgentContext
 from emergency_sim.policies import estimates
 from emergency_sim.policies.allocation import rank_options
+from emergency_sim.policies.dispatch import dispatch, priority_order, scene_ready
 
 INCIDENT_TYPE_PROFILE: Final = "incident_type_profile"
 NOMINAL_DEADLINE: Final = "nominal_deadline"
 RANK_UNITS_FOR_INCIDENT: Final = "rank_units_for_incident"
 RANK_HOSPITALS_FOR_UNIT: Final = "rank_hospitals_for_unit"
+RANK_RESPONDERS_FOR_INCIDENT: Final = "rank_responders_for_incident"
+DISPATCH_WORKSHEET: Final = "dispatch_worksheet"
+DISPATCH_HINTS: Final = "dispatch_hints"
 CAPACITY_CHECK: Final = "capacity_check"
 SCORE_CASE_OPTIONS: Final = "score_case_options"
 
@@ -90,6 +94,87 @@ def rank_units_for_incident(
     return _dumps({"incident_id": incident_id, "units": [dataclasses.asdict(r) for r in ranks]})
 
 
+def dispatch_worksheet(ctx: RunContextWrapper[AgentContext]) -> str:
+    """Per-incident needs before any order of this reply, in serving order (urgency, deadline, id).
+
+    Fields: ready (an ambulance can load on arrival), als_gap (ALS still missing), seat_short (seats
+    still missing), ambulances_left_pre_triage (null once triaged), nearest_free_als / nearest_free_bls
+    (unit id and ETA), responder_caps_missing. Subtract what you order as you go.
+    """
+    inp = _payload(ctx, DispatchInput)
+    if inp is None:
+        return _error("dispatch_worksheet needs a dispatch payload")
+    params = ctx.context.params
+    rows = []
+    for need in priority_order(inp.incidents):
+        left = None if need.triaged else max(0, params.max_ambulances_pre_triage - need.ambulances_assigned)
+        nearest = {}
+        for kind in (AmbulanceType.ALS, AmbulanceType.BLS):
+            ranks = estimates.rank_units(inp, need.incident_id, kind)
+            nearest[kind] = {"unit_id": ranks[0].unit_id, "eta_min": ranks[0].eta_min} if ranks else None
+        rows.append({
+            "incident_id": need.incident_id,
+            "urgency": need.urgency,
+            "deadline_in_min": need.deadline_in_min,
+            "ready": scene_ready(inp, need),
+            "als_gap": 0 if left == 0 else max(0, need.als_needed - need.als_en_route),
+            "seat_short": max(0, need.est_patients_remaining - need.seats_en_route),
+            "ambulances_left_pre_triage": left,
+            "bls_useful": not need.triaged or need.est_patients_remaining > need.red_waiting,
+            "nearest_free_als": nearest[AmbulanceType.ALS],
+            "nearest_free_bls": nearest[AmbulanceType.BLS],
+            "responder_caps_missing": [c.value for c in need.responder_caps_missing],
+        })
+    return _dumps({"incidents": rows})
+
+
+def dispatch_hints(ctx: RunContextWrapper[AgentContext]) -> str:
+    """Advice from the shared dispatch rules: ALS contention candidates and a responder-team plan.
+
+    contention_candidates: free ALS units that are the nearest ALS for two or more incidents that
+    need one (flag them as contentions instead of ordering them). responder_plan: free teams to
+    send and where, scenes whose access they complete first.
+    """
+    inp = _payload(ctx, DispatchInput)
+    if inp is None:
+        return _error("dispatch_hints needs a dispatch payload")
+    advice = dispatch(inp, ctx.context.params)
+    units = {u.unit_id: u for u in inp.units}
+    return _dumps({
+        "contention_candidates": [
+            {"unit_id": c.unit_id, "incident_ids": c.incident_ids} for c in advice.contentions
+        ],
+        "responder_plan": [
+            {"unit_id": o.unit_id, "incident_id": o.incident_id}
+            for o in advice.orders if units[o.unit_id].unit_class is UnitClass.RESPONDER
+        ],
+    })
+
+
+def rank_responders_for_incident(
+    ctx: RunContextWrapper[AgentContext],
+    incident_id: str,
+    capability: Literal[
+        "fire_suppression", "extrication", "heavy_rescue", "hazmat", "decontamination", "scene_control"
+    ],
+) -> str:
+    """Free responder teams that bring a capability, ranked by ETA to an incident, nearest first.
+
+    Args:
+        incident_id: Incident id from the input.
+        capability: A responder capability the incident is missing.
+    """
+    inp = _payload(ctx, DispatchInput)
+    if inp is None:
+        return _error("rank_responders_for_incident needs a dispatch payload")
+    try:
+        ranks = estimates.rank_responders(inp, incident_id, ResponderCapability(capability))
+    except KeyError:
+        return _error(f"unknown incident {incident_id}")
+    return _dumps({"incident_id": incident_id, "capability": capability,
+                   "teams": [dataclasses.asdict(r) for r in ranks]})
+
+
 def rank_hospitals_for_unit(ctx: RunContextWrapper[AgentContext], unit_id: str) -> str:
     """Hospitals capable of every patient on a loaded unit: free bed first, then ETA, then id.
 
@@ -147,6 +232,9 @@ TOOL_FUNCTIONS: Final[MappingProxyType[str, Callable[..., str]]] = MappingProxyT
     NOMINAL_DEADLINE: nominal_deadline,
     RANK_UNITS_FOR_INCIDENT: rank_units_for_incident,
     RANK_HOSPITALS_FOR_UNIT: rank_hospitals_for_unit,
+    RANK_RESPONDERS_FOR_INCIDENT: rank_responders_for_incident,
+    DISPATCH_WORKSHEET: dispatch_worksheet,
+    DISPATCH_HINTS: dispatch_hints,
     CAPACITY_CHECK: capacity_check,
     SCORE_CASE_OPTIONS: score_case_options,
 })
@@ -173,9 +261,10 @@ def assessment_tools() -> tuple[FunctionTool, ...]:
     return make_tools(INCIDENT_TYPE_PROFILE, NOMINAL_DEADLINE)
 
 
-def dispatch_tools() -> tuple[FunctionTool, ...]:
-    """Tools of the Dispatch agent."""
-    return make_tools(RANK_UNITS_FOR_INCIDENT, RANK_HOSPITALS_FOR_UNIT)
+def dispatch_tools(*, hints: bool = False) -> tuple[FunctionTool, ...]:
+    """Tools of the Dispatch agent (plus ``dispatch_hints`` on the ``llm-assist`` backend)."""
+    names = (DISPATCH_WORKSHEET, RANK_UNITS_FOR_INCIDENT, RANK_RESPONDERS_FOR_INCIDENT, RANK_HOSPITALS_FOR_UNIT)
+    return make_tools(*names, *((DISPATCH_HINTS,) if hints else ()))
 
 
 def hospital_tools() -> tuple[FunctionTool, ...]:

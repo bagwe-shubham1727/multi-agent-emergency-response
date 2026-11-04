@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-assist-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 124,
+    "ambulance_utilisation": 0.8074074074074075,
+    "black_victims": 1,
+    "conflicts": 9,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 0,
+      "FLOAT_STAFF": 0,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 4,
+      "UNIT_CONTENTION": 5
+    },
+    "controller_omissions": 0,
+    "deteriorated": 6,
+    "diversions": 0,
+    "doctor_utilisation": 0.18518518518518515,
+    "door_to_doctor_mean_min": 0.0,
+    "er_utilisation": 0.3559027777777778,
+    "fallbacks": 17,
+    "float_staff_lent": 0,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 12,
+    "messages_by_type": {
+      "ACCEPT": 23,
+      "COMMIT": 5,
+      "COUNTER": 4,
+      "ESCALATE": 9,
+      "INFORM": 28,
+      "PRIORITY_REPORT": 38,
+      "PROPOSE": 27,
+      "REJECT": 4,
+      "REQUEST": 0
+    },
+    "messages_total": 138,
+    "nurse_utilisation": 0.1474582425562818,
+    "patients_total": 39,
+    "red_in_window": 6,
+    "red_in_window_rate": 0.35294117647058826,
+    "red_response_mean_min": 28.477777777777778,
+    "red_total": 17,
+    "resolutions": {
+      "ACCEPTED": 19,
+      "ACCEPTED_AFTER_REJECT": 4,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 0,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 5
+    },
+    "responder_utilisation": 0.616574074074074,
+    "response_time_mean_min": 30.03333333333333,
+    "response_time_p90_min": 52.849999999999994,
+    "served_rate": 0.7435897435897436,
+    "survival_weighted_score": 0.5411764705882353,
+    "unserved_critical": 6,
+    "victims_served": 29
+  },
+  "run_id": "surge-full-llm-assist-gpt-4.1-mini-s1004-r0",
+  "spec": {
+    "backend": "llm-assist",
+    "condition": "full",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "surge",
+    "seed": 1004
+  }
+}

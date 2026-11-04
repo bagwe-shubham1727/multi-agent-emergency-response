@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-assist-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 115,
+    "ambulance_utilisation": 0.9292222222222223,
+    "black_victims": 2,
+    "conflicts": 8,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 0,
+      "FLOAT_STAFF": 2,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 1,
+      "RESERVE_RELEASE": 5,
+      "UNIT_CONTENTION": 1
+    },
+    "controller_omissions": 0,
+    "deteriorated": 3,
+    "diversions": 0,
+    "doctor_utilisation": 0.2699074074074074,
+    "door_to_doctor_mean_min": 4.374999999999999,
+    "er_utilisation": 0.4539930555555556,
+    "fallbacks": 10,
+    "float_staff_lent": 0,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 13,
+    "messages_by_type": {
+      "ACCEPT": 16,
+      "COMMIT": 8,
+      "COUNTER": 9,
+      "ESCALATE": 8,
+      "INFORM": 26,
+      "PRIORITY_REPORT": 30,
+      "PROPOSE": 27,
+      "REJECT": 6,
+      "REQUEST": 3
+    },
+    "messages_total": 133,
+    "nurse_utilisation": 0.13276353276353275,
+    "patients_total": 31,
+    "red_in_window": 4,
+    "red_in_window_rate": 0.4,
+    "red_response_mean_min": 22.342857142857145,
+    "red_total": 10,
+    "resolutions": {
+      "ACCEPTED": 12,
+      "ACCEPTED_AFTER_REJECT": 4,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 3,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 2
+    },
+    "responder_utilisation": 0.37083333333333335,
+    "response_time_mean_min": 27.615384615384617,
+    "response_time_p90_min": 42.2,
+    "served_rate": 0.7741935483870968,
+    "survival_weighted_score": 0.5873015873015873,
+    "unserved_critical": 2,
+    "victims_served": 24
+  },
+  "run_id": "constrained-full-llm-assist-gpt-4.1-mini-s1003-r0",
+  "spec": {
+    "backend": "llm-assist",
+    "condition": "full",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "constrained",
+    "seed": 1003
+  }
+}

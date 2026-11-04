@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-assist-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 120,
+    "ambulance_utilisation": 0.8101111111111111,
+    "black_victims": 1,
+    "conflicts": 2,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 2,
+      "FLOAT_STAFF": 0,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 0,
+      "UNIT_CONTENTION": 0
+    },
+    "controller_omissions": 0,
+    "deteriorated": 9,
+    "diversions": 0,
+    "doctor_utilisation": 0.19930555555555557,
+    "door_to_doctor_mean_min": 0.0,
+    "er_utilisation": 0.40989583333333335,
+    "fallbacks": 10,
+    "float_staff_lent": 0,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 11,
+    "messages_by_type": {
+      "ACCEPT": 18,
+      "COMMIT": 0,
+      "COUNTER": 0,
+      "ESCALATE": 0,
+      "INFORM": 24,
+      "PRIORITY_REPORT": 39,
+      "PROPOSE": 20,
+      "REJECT": 2,
+      "REQUEST": 0
+    },
+    "messages_total": 103,
+    "nurse_utilisation": 0.14180776014109348,
+    "patients_total": 39,
+    "red_in_window": 6,
+    "red_in_window_rate": 0.3,
+    "red_response_mean_min": 29.787499999999998,
+    "red_total": 20,
+    "resolutions": {
+      "ACCEPTED": 16,
+      "ACCEPTED_AFTER_REJECT": 2,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 0,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 0
+    },
+    "responder_utilisation": 0.5871296296296297,
+    "response_time_mean_min": 33.35454545454546,
+    "response_time_p90_min": 96.30000000000001,
+    "served_rate": 0.5641025641025641,
+    "survival_weighted_score": 0.4431818181818182,
+    "unserved_critical": 12,
+    "victims_served": 22
+  },
+  "run_id": "constrained-b1-llm-assist-gpt-4.1-mini-s1004-r0",
+  "spec": {
+    "backend": "llm-assist",
+    "condition": "b1",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "constrained",
+    "seed": 1004
+  }
+}

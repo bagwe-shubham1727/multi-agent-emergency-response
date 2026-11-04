@@ -110,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_backend_args(run)
     run.add_argument("--repeat", type=int, default=0)
     run.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    _add_overwrite_arg(run)
 
     grid = commands.add_parser("grid", help="run scenarios x conditions x seeds x repeats, then report")
     grid.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
@@ -119,10 +120,43 @@ def build_parser() -> argparse.ArgumentParser:
     grid.add_argument("--repeats", type=int, default=1)
     grid.add_argument("--keep-logs-for", nargs="*", type=parse_seed_token, default=None, help="seeds whose events.jsonl is kept")
     grid.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    _add_overwrite_arg(grid)
 
     rep = commands.add_parser("report", help="rebuild summary.csv, paired.csv and summary.md")
     rep.add_argument("--results", type=Path, default=DEFAULT_OUT)
     return parser
+
+
+def _add_overwrite_arg(parser: argparse.ArgumentParser) -> None:
+    """Adds ``--overwrite`` (needed to replace existing LLM runs)."""
+    parser.add_argument(
+        "--overwrite", action="store_true",
+        help="replace existing LLM runs (LLM output is not reproducible, so they are kept by default)",
+    )
+
+
+def check_no_llm_overwrite(specs: Sequence[RunSpec], out: Path, overwrite: bool) -> None:
+    """Refuses to replace finished LLM runs unless ``overwrite`` is set.
+
+    Args:
+        specs: Resolved run specs.
+        out: Results root.
+        overwrite: Whether the user allowed replacing runs.
+
+    Raises:
+        FileExistsError: If an LLM spec already has a ``metrics.json``.
+    """
+    if overwrite:
+        return
+    existing = [
+        path for spec in specs if spec.backend in runner.LLM_KINDS
+        if (path := runner.run_dir(out, spec, runner.backend_label(spec)) / runner.METRICS_FILE).exists()
+    ]
+    if existing:
+        raise FileExistsError(
+            f"{len(existing)} LLM run(s) already exist (first: {existing[0].parent}); "
+            "use a new --out, another --repeat, or --overwrite"
+        )
 
 
 # --------------------------------------------------------------------------- commands
@@ -184,6 +218,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     spec = runner.resolve_spec(
         RunSpec(args.scenario, args.seed, Condition(args.condition), args.backend, args.model, args.repeat)
     )
+    check_no_llm_overwrite([spec], args.out, args.overwrite)
     directory = runner.run_dir(args.out, spec, runner.backend_label(spec))
     result = runner.run_simulation(spec, log_path=directory / runner.EVENTS_FILE, result_dir=directory)
     print(describe(result))
@@ -209,11 +244,16 @@ def cmd_grid(args: argparse.Namespace) -> int:
     keep = flatten_seeds(args.keep_logs_for) if args.keep_logs_for is not None else [DEFAULT_SEED]
     if args.repeats < 1:
         raise ValueError("--repeats must be at least 1")
+    if args.backend == "offline" and args.repeats > 1:
+        # Offline runs are deterministic: repeats are copies and would inflate the sign test.
+        raise ValueError("--repeats > 1 needs an LLM backend; offline runs are deterministic")
     specs = grid_specs(args.scenarios, args.conditions, seeds, args.repeats, args.backend, args.model)
+    check_no_llm_overwrite([runner.resolve_spec(s) for s in specs], args.out, args.overwrite)
     print(f"grid: {len(specs)} runs ({len(args.scenarios)} scenarios x {len(args.conditions)} conditions "
           f"x {len(seeds)} seeds x {args.repeats} repeats), backend {args.backend}, out {args.out}")
-    results = runner.run_grid(specs, args.out, keep_logs_for_seeds=frozenset(keep), progress=_print_progress)
-    report.write_report(results, args.out)
+    runner.run_grid(specs, args.out, keep_logs_for_seeds=frozenset(keep), progress=_print_progress)
+    # The report covers every run under --out, not only this grid's, so earlier results survive.
+    report.write_report(report.load_results(args.out), args.out)
     print(f"wrote report to {args.out}")
     return EXIT_OK
 

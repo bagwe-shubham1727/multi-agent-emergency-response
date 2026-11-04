@@ -1,5 +1,7 @@
 """Tests of the semantic validation with policy fallback (``control/validation.py``)."""
 
+import pytest
+
 from emergency_sim.control.conditions import NEGOTIATION
 from emergency_sim.control.needs import incident_needs
 from emergency_sim.control.observations import (
@@ -119,8 +121,10 @@ def test_missing_loaded_unit_and_pre_triage_cap() -> None:
 
 def test_cross_section_conflict_uses_whole_policy_output() -> None:
     base = _dispatch_input()
-    second = base.incidents[0].model_copy(update={"incident_id": "INC-02"})
-    inp = base.model_copy(update={"incidents": [*base.incidents, second]})
+    needs_als = {"als_needed": 1, "als_en_route": 0}  # a contention is only valid where ALS is missing
+    first = base.incidents[0].model_copy(update=needs_als)
+    second = first.model_copy(update={"incident_id": "INC-02"})
+    inp = base.model_copy(update={"incidents": [first, second]})
     policy = dispatch(inp, PARAMS)
     out = _output(
         orders=[UnitOrder(unit_id="A1", incident_id="INC-01", rationale="x")],
@@ -188,7 +192,8 @@ def test_counter_skill_consistency_in_full() -> None:
         _response("M-0003", "COUNTER", CounterCondition.FLOAT_NURSE, "emergency"),
     ])
     result = validate_hospital(out, inp, policy)
-    assert [n.rule for n in result.notes] == ["counter_skill_inconsistent"] * 2
+    # M-0002's patient needs a capability this hospital lacks, which is caught before the skill check.
+    assert [n.rule for n in result.notes] == ["counter_skill_inconsistent", "counter_not_capable"]
     assert result.output.responses[2] == out.responses[2]
 
 
@@ -228,5 +233,105 @@ def test_bls_to_red_only_scene_replaces_orders() -> None:
     policy = dispatch(inp, PARAMS)
     out = _output(orders=[UnitOrder(unit_id="B1", incident_id="INC-01", rationale="x")])
     result = validate_dispatch(out, inp, policy, PARAMS)
-    assert {n.key: n.rule for n in result.notes}["orders"] == "bls_for_red_only"
+    assert {n.key: n.rule for n in result.notes}["orders"] == "bls_beyond_non_red"
     assert result.output.orders == policy.orders
+
+
+# --- One case per dispatch rule (each must replace exactly the offending section) -------
+
+
+def _two_incident_input(first: dict[str, object], second: dict[str, object]) -> DispatchInput:
+    """The base input plus an INC-02, each incident updated with the given fields."""
+    base = _dispatch_input()
+    inc1 = base.incidents[0].model_copy(update=first)
+    inc2 = inc1.model_copy(update={"incident_id": "INC-02", "ambulances_assigned": 0, **second})
+    bls2 = next(u for u in base.units if u.unit_id == "B1").model_copy(update={"unit_id": "B2"})
+    return base.model_copy(update={"incidents": [inc1, inc2], "units": [*base.units, bls2]})
+
+
+ALS_GAP = {"als_needed": 1, "als_en_route": 0}
+_ORDER = UnitOrder
+_DIVERT = DiversionRequest
+_FLAG = ContentionFlag
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "sections", "key", "rule"),
+    [
+        ({}, ALS_GAP, {"diversions": [_DIVERT(unit_id="A2", to_incident_id="INC-01", rationale="x")]},
+         "diversions", "same_target"),
+        ({}, ALS_GAP, {"diversions": [_DIVERT(unit_id="A1", to_incident_id="INC-02", rationale="x")]},
+         "diversions", "not_en_route_als"),
+        ({"suspected_red": True}, ALS_GAP,
+         {"diversions": [_DIVERT(unit_id="A2", to_incident_id="INC-02", rationale="x")]},
+         "diversions", "divert_from_red"),
+        ({}, {**ALS_GAP, "ambulances_assigned": 3},
+         {"diversions": [_DIVERT(unit_id="A2", to_incident_id="INC-02", rationale="x")]},
+         "diversions", "pre_triage_cap"),
+        ({}, {"als_needed": 0}, {"diversions": [_DIVERT(unit_id="A2", to_incident_id="INC-02", rationale="x")]},
+         "diversions", "als_need_covered"),
+        ({}, ALS_GAP, {"contentions": [_FLAG(unit_id="A2", incident_ids=["INC-01", "INC-02"], rationale="x")]},
+         "contentions", "not_free_als"),
+        ({}, ALS_GAP, {"contentions": [_FLAG(unit_id="A1", incident_ids=["INC-02"], rationale="x")]},
+         "contentions", "bad_contention"),
+        ({"als_needed": 1}, ALS_GAP,
+         {"contentions": [_FLAG(unit_id="A1", incident_ids=["INC-01", "INC-02"], rationale="x")]},
+         "contentions", "als_need_covered"),
+        ({**ALS_GAP, "ambulances_assigned": 2}, ALS_GAP,
+         {"orders": [_ORDER(unit_id="B1", incident_id="INC-01", rationale="x")],
+          "contentions": [_FLAG(unit_id="A1", incident_ids=["INC-01", "INC-02"], rationale="x")]},
+         "contentions", "pre_triage_cap"),
+        ({}, {}, {"orders": [_ORDER(unit_id="A1", incident_id="INC-99", rationale="x")]},
+         "orders", "unknown_incident"),
+        ({"triaged": True, "red_waiting": 3, "est_patients_remaining": 4}, {},
+         {"orders": [_ORDER(unit_id="B1", incident_id="INC-01", rationale="x"),
+                     _ORDER(unit_id="B2", incident_id="INC-01", rationale="x")]},
+         "orders", "bls_beyond_non_red"),
+        ({}, {}, {"transports": [_plan([])]}, "transports", "empty_ranking"),
+        ({}, {}, {"transports": [_plan(["H2", "H2"])]}, "transports", "duplicate_hospital"),
+    ],
+)
+def test_each_dispatch_rule_replaces_its_section(
+    first: dict[str, object], second: dict[str, object], sections: dict[str, object], key: str, rule: str
+) -> None:
+    inp = _two_incident_input(first, second)
+    policy = dispatch(inp, PARAMS)
+    result = validate_dispatch(_output(**sections), inp, policy, PARAMS)
+    assert (key, rule) in {(n.key, n.rule) for n in result.notes}
+    assert getattr(result.output, key) == getattr(policy, key)
+
+
+def test_one_bls_for_the_non_red_patient_at_a_mixed_scene_is_valid() -> None:
+    inp = _two_incident_input({"triaged": True, "red_waiting": 3, "est_patients_remaining": 4}, {})
+    out = _output(orders=[UnitOrder(unit_id="B1", incident_id="INC-01", rationale="x")])
+    assert validate_dispatch(out, inp, dispatch(inp, PARAMS), PARAMS).notes == ()
+
+
+def test_policy_output_passes_every_new_rule() -> None:
+    # The rules must never reject the policy itself, or offline runs would log fallbacks.
+    for first, second in [({**ALS_GAP}, ALS_GAP), ({"suspected_red": True, **ALS_GAP}, ALS_GAP),
+                          ({"triaged": True, "red_waiting": 3, "est_patients_remaining": 4}, {})]:
+        inp = _two_incident_input(first, second)
+        policy = dispatch(inp, PARAMS)
+        assert validate_dispatch(policy, inp, policy, PARAMS).notes == ()
+
+
+def test_untriaged_incident_reported_with_no_patients_is_replaced() -> None:
+    view = public_view(incidents=[incident_view("INC-01", reported=3)])
+    inp = assessment_input(view, ["INC-01"])
+    policy = assess(inp, PARAMS)
+    zero = policy.reports[0].model_copy(update={"est_patients": 0, "als_units_needed": 0})
+    result = validate_assessment(policy.model_copy(update={"reports": [zero]}), inp, policy)
+    assert [(n.key, n.rule) for n in result.notes] == [("INC-01", "no_patients_before_triage")]
+    assert result.output.reports == policy.reports
+
+
+def test_counter_with_a_disallowed_condition_is_replaced() -> None:
+    inp = _hospital_input(Condition.FULL_NO_FLOAT)
+    policy = hospital(inp, PARAMS)
+    out = HospitalOutput(responses=[
+        _response("M-0001", "COUNTER", CounterCondition.FLOAT_DOCTOR, "emergency"),
+        *policy.responses[1:],
+    ])
+    result = validate_hospital(out, inp, policy)
+    assert [(n.key, n.rule) for n in result.notes] == [("M-0001", "condition_not_allowed")]

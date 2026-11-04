@@ -31,7 +31,7 @@ def test_incident_map_before_triage(run: replay.RunLog) -> None:
     fig = figures.incident_map(replay.snapshot_at(run, 0), run.start)
     assert _names(fig) == ["Route to destination", "Station", "Hospital (darker = fuller ER)", "Untriaged",
                            "ALS ambulance (hollow = free)", "BLS ambulance (hollow = free)",
-                           "Responder team (hollow = free)"]
+                           "Responder team (hollow = free)", "Untriaged"]  # last: legend-only entry
     routes = fig.data[0]
     assert list(routes.x) == [6.0, 7.0, None] and list(routes.y) == [5.0, 5.0, None]  # AMB-01 -> INC-01
     untriaged = fig.data[3]
@@ -180,8 +180,25 @@ def test_incident_map_fades_cleared_incidents_and_lists_open_first(run: replay.R
     assert tuple(red.marker.opacity) == (1.0,)  # INC-01 still open
 
 
+def test_incident_map_legend_shows_severity_at_full_colour_even_when_all_cleared(run: replay.RunLog) -> None:
+    late = figures.incident_map(replay.snapshot_at(run, 12), run.start)
+    data = next(t for t in late.data if t.name == "YELLOW (delayed)")
+    legend = [t for t in late.data if t.name == "YELLOW (delayed)"][-1]
+    assert tuple(data.marker.opacity) == (figures.CLEARED_OPACITY,) and data.showlegend is False
+    assert legend is not data and legend.x == (None,) and legend.marker.opacity is None
+    assert legend.legendgroup == data.legendgroup == "YELLOW"
+    assert legend.marker.line.color == figures.INK  # dark outline: YELLOW alone is 2:1 on white
+
+
 def test_incident_map_keeps_the_city_square_and_the_legend_below(run: replay.RunLog) -> None:
     fig = figures.incident_map(replay.snapshot_at(run, 0), run.start)
     assert fig.layout.xaxis.constrain == "domain" and fig.layout.yaxis.constrain == "domain"
     assert fig.layout.legend.yanchor == "top" and fig.layout.legend.y < 0
     assert fig.data[2].marker.showscale is False  # bed use is printed next to each hospital instead
+
+
+def test_full_blue_is_not_reused_for_resources() -> None:
+    # Strong blue means Full (and "better" in the verdict); beds, staff and unit status use other hues.
+    resource = [*figures.BED_COLORS.values(), *figures.UTILISATION_COLORS.values(),
+                *figures.STATUS_GROUP_COLORS.values(), *(c for pair in figures.ROLE_COLORS.values() for c in pair)]
+    assert not {figures.CONDITION_COLORS["full"], figures.CONDITION_COLORS["b1"]} & set(resource)

@@ -7,9 +7,11 @@ touches Streamlit or files. Colour rules (one system across all charts):
   palette): RED, YELLOW, GREEN, plus a dark grey for BLACK and a hollow grey
   ring for untriaged incidents. Severity is never colour-only: the legend,
   hover text and marker shape (``x`` = cleared) carry it too.
-* Conditions and other categories use a fixed categorical order (colour
-  follows the entity, never its rank), validated for colour-vision
-  deficiency on adjacent pairs.
+* Red, yellow and green are kept for triage. Conditions use blues (Full
+  signal blue, B1 a lighter blue) and slates (B0, B0 + cues), ablations
+  muted brown, mauve and indigo; every condition colour is at least 3:1 on
+  white. Colour follows the entity, never its rank, and the legend always
+  names it.
 * Magnitude (ER bed use on the map) uses a single-hue blue ramp.
 * Backgrounds are transparent and grid/axis ink is a mid grey, so the same
   figure reads in Streamlit's light and dark themes.
@@ -44,28 +46,30 @@ from emergency_sim.domain.log_records import RunStartRecord, SnapshotRecord
 from emergency_sim.domain.scenario import StationSpec
 from emergency_sim.domain.views import HospitalView, IncidentView, PublicView, UnitView
 
-FONT_FAMILY: Final = 'system-ui, -apple-system, "Segoe UI", sans-serif'
-MUTED: Final = "#898781"
+FONT_FAMILY: Final = '"Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif'
+# 5.5:1 on white, so small chart text (ticks, annotations) passes WCAG AA.
+MUTED: Final = "#6B6963"
+INK: Final = "#231F20"
 GRID: Final = "rgba(137, 135, 129, 0.22)"
 AXIS_LINE: Final = "rgba(137, 135, 129, 0.55)"
-RING: Final = "rgba(252, 252, 251, 0.85)"
 TRANSPARENT: Final = "rgba(0, 0, 0, 0)"
 
 # Categorical slots (fixed order; adjacent pairs pass the CVD check).
 SLOT: Final = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948")
 
 SEVERITY_ORDER: Final = ("RED", "YELLOW", "GREEN", "BLACK", UNTRIAGED)
+# Field triage-tag colours, shared with the dashboard's situation bar.
 TRIAGE_COLORS: Final = MappingProxyType({
-    "RED": "#d03b3b", "YELLOW": "#fab219", "GREEN": "#0ca30c", "BLACK": "#4a4946", UNTRIAGED: MUTED,
+    "RED": "#C8102E", "YELLOW": "#F2A900", "GREEN": "#00843D", "BLACK": "#231F20", UNTRIAGED: MUTED,
 })
 TRIAGE_LABELS: Final = MappingProxyType({
     "RED": "RED (immediate)", "YELLOW": "YELLOW (delayed)", "GREEN": "GREEN (minor)",
     "BLACK": "BLACK (expectant)", UNTRIAGED: "Untriaged",
 })
 CONDITION_COLORS: Final = MappingProxyType({
-    "b0": SLOT[0], "b1": SLOT[1], "full": SLOT[2],
-    # Violet, not SLOT[5] (green): next to Full's green the two step lines were hard to tell apart.
-    "full-no-float": SLOT[3], "full-no-diversion": SLOT[4], "full-no-escalation": SLOT[6],
+    # Full in the verdict's signal blue; the greedy baselines in slate, + cues a lighter slate.
+    "full": "#1D5FA8", "b1": "#5E97D6", "b0": "#4A5560", "b0-cues": "#8592A0",
+    "full-no-float": "#9C6B3F", "full-no-diversion": "#B5739D", "full-no-escalation": "#5E5A8C",
 })
 CONDITION_LABELS: Final = MappingProxyType({
     "b0": "B0 greedy", "b1": "B1 agents", "full": "Full negotiation",
@@ -73,31 +77,41 @@ CONDITION_LABELS: Final = MappingProxyType({
     "full-no-escalation": "Full − escalation", "b0-cues": "B0 greedy + cues",
 })
 # Conditions without a fixed colour (e.g. added after this module) take one of
-# the slots no known condition uses, picked by a stable hash of the name.
-SPARE_CONDITION_SLOTS: Final = tuple(c for c in SLOT if c not in CONDITION_COLORS.values())
+# the non-triage slots no known condition uses, picked by a stable hash of the name.
+SPARE_CONDITION_SLOTS: Final = tuple(c for c in (SLOT[0], SLOT[1], SLOT[4], SLOT[6])
+                                     if c not in CONDITION_COLORS.values())
+# Unit status is an ordered workflow, so it gets a light-to-dark blue ramp; the
+# triage hues (red, yellow, green) stay reserved for patient severity. The ramp steps
+# avoid the exact Full / B1 condition blues.
 STATUS_GROUP_COLORS: Final = MappingProxyType({
-    "Available": "rgba(137, 135, 129, 0.28)", "To scene": SLOT[0], "On scene": SLOT[1],
-    "Transporting": SLOT[2], "At hospital": SLOT[3], "Unavailable": MUTED,
+    "Available": "rgba(137, 135, 129, 0.28)", "To scene": "#A9C8EC", "On scene": "#6A9DD6",
+    "Transporting": "#2A5F99", "At hospital": "#0E3A6B", "Unavailable": MUTED,
 })
-UTILISATION_COLORS: Final = MappingProxyType(dict(zip(UTILISATION_SERIES, SLOT, strict=False)))
+# Strong blue is Full's (and "better" in the verdict), so occupied beds are a muted indigo and doctors
+# plum, the same in every chart.
+BEDS_IN_USE: Final = "#5E5A8C"
+DOCTOR_COLOR: Final = "#B5739D"
+# Ambulances violet and responders slate, as their markers on the map; no triage hues.
+UTILISATION_COLORS: Final = MappingProxyType(dict(zip(
+    UTILISATION_SERIES, ("#6250d6", "#33404D", BEDS_IN_USE, DOCTOR_COLOR, SLOT[1]), strict=True)))
 BED_COLORS: Final = MappingProxyType({
-    "Occupied": SLOT[0], "Reserved (inbound)": SLOT[1], "Free": "rgba(137, 135, 129, 0.30)", "Queue": SLOT[6],
+    "Occupied": BEDS_IN_USE, "Reserved (inbound)": SLOT[1], "Free": "rgba(137, 135, 129, 0.30)", "Queue": "#33404D",
 })
-ROLE_COLORS: Final = MappingProxyType({StaffRole.DOCTOR: (SLOT[0], "rgba(42, 120, 214, 0.22)"),
+ROLE_COLORS: Final = MappingProxyType({StaffRole.DOCTOR: (DOCTOR_COLOR, "rgba(181, 115, 157, 0.22)"),
                                         StaffRole.NURSE: (SLOT[1], "rgba(235, 104, 52, 0.22)")})
 BED_SCALE: Final = ((0.0, "#cde2fb"), (0.5, "#5598e7"), (1.0, "#104281"))
 UNIT_STYLES: Final = MappingProxyType({
     "ALS": ("diamond", "#6250d6", "ALS ambulance"),
     "BLS": ("circle", "#6250d6", "BLS ambulance"),
-    "responder": ("hexagon", "#e87ba4", "Responder team"),
+    "responder": ("hexagon", "#33404D", "Responder team"),  # slate: pink read as a faded RED
 })
 METRIC_LABELS: Final = MappingProxyType({
     "served_rate": "Share of victims served",
     "victims_served": "Victims served",
-    "red_in_window": "RED treated within window",
-    "red_in_window_rate": "RED within-window rate",
-    "unserved_critical": "Unserved critical (RED)",
-    "survival_weighted_score": "Survival-weighted score",
+    "red_in_window": "RED treated in time",
+    "red_in_window_rate": "Share of RED treated in time",
+    "unserved_critical": "RED never treated",
+    "survival_weighted_score": "Survival score",
     "response_time_mean_min": "Mean response time (min)",
     "response_time_p90_min": "P90 response time (min)",
     "red_response_mean_min": "RED ALS response (min)",
@@ -109,9 +123,15 @@ METRIC_LABELS: Final = MappingProxyType({
     "conflicts": "Allocation conflicts",
     "messages_total": "Messages",
     "hospital_full_on_arrival": "Arrived to a full ER",
+    "incidents": "Incidents", "incidents_reached": "Incidents reached", "patients_total": "Victims",
+    "red_total": "RED victims", "deteriorated": "YELLOW turned RED", "black_victims": "BLACK (expectant) victims",
+    "responder_utilisation": "Responder utilisation", "controller_omissions": "Controller omissions",
+    "agent_calls": "Agent decisions", "fallbacks": "Fallbacks to the rules", "float_staff_lent": "Float staff lent",
+    "diversions": "Ambulance diversions",
 })
 SHARE_SUFFIXES: Final = ("_rate", "_utilisation")
-MAP_HEIGHT: Final = 720
+HEADLINE_CONDITIONS: Final = frozenset({"b0", "full"})  # the comparison the dashboard leads with
+MAP_HEIGHT: Final = 640
 CLEARED_SIZE: Final = 10
 CLEARED_OPACITY: Final = 0.35
 CHART_HEIGHT: Final = 360
@@ -176,8 +196,8 @@ def _add_time_marker(fig: go.Figure, t: float | None) -> None:
     """Draws a thin vertical line at the current replay minute."""
     if t is not None:
         fig.add_vline(x=t, line_width=1, line_color=MUTED,
-                      annotation_text=f"t = {t:g}", annotation_position="top left",
-                      annotation_font_color=MUTED)
+                      annotation_text=f"minute {t:g}", annotation_position="top left",
+                      annotation_font_color=MUTED, annotation_bgcolor="#FFFFFF")
 
 
 # --- Incident map -------------------------------------------------------------
@@ -262,15 +282,30 @@ def _incident_trace(severity: str, incidents: Sequence[IncidentView]) -> go.Scat
     size = [14 + 4 * math.sqrt(max(i.reported_victims, 1)) for i in incidents]
     return go.Scatter(
         x=[i.x for i in incidents], y=[i.y for i in incidents], mode="markers",
-        name=TRIAGE_LABELS[severity],
+        name=TRIAGE_LABELS[severity], legendgroup=severity, showlegend=False,
         hovertext=[_incident_hover(i) for i in incidents], hovertemplate="%{hovertext}<extra></extra>",
         marker={
             "symbol": ["x" if c else base for c in cleared],
             "size": [CLEARED_SIZE if c else s for c, s in zip(cleared, size, strict=True)],
             "opacity": [CLEARED_OPACITY if c else 1.0 for c in cleared],
             "color": TRIAGE_COLORS[severity],
-            "line": {"width": 2.5 if hollow else 1, "color": TRIAGE_COLORS[severity] if hollow else RING},
+            "line": {"width": 2.5 if hollow else 1.5, "color": TRIAGE_COLORS[severity] if hollow else INK},
         },
+    )
+
+
+def _severity_legend(severity: str) -> go.Scatter:
+    """Legend-only marker of one severity at full colour.
+
+    The data trace's own legend swatch copies its first point, which is faded
+    once every incident of that severity is cleared (RED then looked pink).
+    """
+    hollow = severity == UNTRIAGED
+    return go.Scatter(
+        x=[None], y=[None], mode="markers", name=TRIAGE_LABELS[severity], legendgroup=severity,
+        legendrank=SEVERITY_ORDER.index(severity), hoverinfo="skip",
+        marker={"symbol": "circle-open" if hollow else "circle", "size": 12, "color": TRIAGE_COLORS[severity],
+                "line": {"width": 2.5 if hollow else 1.5, "color": TRIAGE_COLORS[severity] if hollow else INK}},
     )
 
 
@@ -316,7 +351,7 @@ def _map_axes(fig: go.Figure) -> None:
     fig.add_shape(type="circle", x0=cx - r, y0=cy - r, x1=cx + r, y1=cy + r, layer="below",
                   line={"color": GRID, "width": 1}, fillcolor="rgba(137, 135, 129, 0.06)")
     fig.add_annotation(x=cx, y=cy + r, text="downtown (slower traffic)", showarrow=False,
-                       yshift=8, font={"color": MUTED, "size": 11})
+                       yshift=8, font={"color": MUTED, "size": 12})
 
 
 def incident_map(snapshot: SnapshotRecord, start: RunStartRecord) -> go.Figure:
@@ -348,7 +383,10 @@ def incident_map(snapshot: SnapshotRecord, start: RunStartRecord) -> go.Figure:
         group = [u for u in view.units if _unit_kind(u) == kind]
         if group:
             fig.add_trace(_unit_trace(kind, group))
-    _style(fig, f"City map at t = {snapshot.t_min:g} min · faded × = cleared incident", height=MAP_HEIGHT,
+    for severity in SEVERITY_ORDER:  # legend entries last, so data trace indices stay stable
+        if any(incident_severity(i) == severity for i in view.incidents):
+            fig.add_trace(_severity_legend(severity))
+    _style(fig, f"City at minute {snapshot.t_min:g}", height=MAP_HEIGHT,
            legend_rows=0)
     # Legend under the map: it wraps to many rows in a narrow (compare-mode)
     # column, and below the plot it pushes the bottom margin instead of
@@ -419,7 +457,7 @@ def er_occupancy(snapshot: SnapshotRecord) -> go.Figure:
                          **_RIGHT_BAR,
                          marker={"color": BED_COLORS["Queue"]},
                          hovertemplate="%{x}: %{y} queued for a bed<extra></extra>"))
-    _style(fig, f"ER beds and queue at t = {snapshot.t_min:g} min")
+    _style(fig, f"ER beds and queue at minute {snapshot.t_min:g}")
     fig.update_layout(barmode="overlay")
     fig.update_yaxes(title_text="beds / patients", rangemode="tozero")
     _integer_ticks(fig.update_yaxes, max((h.er_capacity for h in hospitals), default=0))
@@ -469,8 +507,9 @@ def staff_load(snapshot: SnapshotRecord) -> go.Figure:
                              hovertemplate=f"%{{x}}: {label.lower()} capacity %{{y}} patients<extra></extra>"))
         fig.add_trace(go.Bar(name=f"{label}: load", x=names, y=load, offsetgroup=role.value, **slot,
                              marker={"color": solid}, text=notes, textposition="outside", cliponaxis=False,
+                             outsidetextfont={"size": 12, "color": MUTED}, constraintext="none",  # 12px, AA contrast
                              hovertemplate=f"%{{x}}: {label.lower()} carry %{{y}} patients<extra></extra>"))
-    _style(fig, f"Staff load vs capacity at t = {snapshot.t_min:g} min", legend_rows=2)
+    _style(fig, f"Staff load and capacity at minute {snapshot.t_min:g}", legend_rows=2)
     fig.update_layout(barmode="overlay")
     fig.update_yaxes(title_text="patients", rangemode="tozero")
     return fig
@@ -493,7 +532,9 @@ def resource_timeseries(run: RunLog, t: float | None = None) -> go.Figure:
     times = [r["t"] for r in rows]
     for name in UTILISATION_SERIES:
         fig.add_trace(go.Scatter(x=times, y=[r[name] for r in rows], mode="lines", line_shape="hv", name=name,
-                                 line={"color": UTILISATION_COLORS[name], "width": 2},
+                                 # ER beds dashed: its indigo sits near the ambulances' violet.
+                                 line={"color": UTILISATION_COLORS[name], "width": 2,
+                                       "dash": "dash" if name == "ER beds" else "solid"},
                                  hovertemplate=f"{name}: %{{y:.0f}}% at t=%{{x:g}}<extra></extra>"))
     _style(fig, "Resource utilisation over time")
     fig.update_yaxes(range=[0, 105], ticksuffix="%", title_text="in use")
@@ -579,13 +620,16 @@ def cumulative_served(runs_by_condition: Mapping[str, RunLog], t: float | None =
     """
     title = "Victims whose care has started (cumulative)"
     fig = go.Figure()
-    for condition in sorted(runs_by_condition, key=condition_sort_key):
+    ordered = sorted(runs_by_condition, key=condition_sort_key)
+    # B0 and Full are drawn last and thicker, so an ablation drawn on top can no longer hide them;
+    # legendrank keeps the legend in condition order.
+    for condition in sorted(ordered, key=lambda c: c in HEADLINE_CONDITIONS):
         snaps = runs_by_condition[condition].snapshots
         if snaps:
             fig.add_trace(go.Scatter(
                 x=[s.t_min for s in snaps], y=[s.counts.care_started_cum for s in snaps], mode="lines",
-                line_shape="hv", name=condition_label(condition),
-                line={"color": condition_color(condition), "width": 2},
+                line_shape="hv", name=condition_label(condition), legendrank=ordered.index(condition),
+                line={"color": condition_color(condition), "width": 3 if condition in HEADLINE_CONDITIONS else 1.5},
                 hovertemplate=f"{condition_label(condition)}: %{{y}} at t=%{{x:g}}<extra></extra>",
             ))
     if not fig.data:
@@ -598,11 +642,12 @@ def cumulative_served(runs_by_condition: Mapping[str, RunLog], t: float | None =
     return fig
 
 
-def resolution_breakdown(threads: Sequence[ThreadSummary]) -> go.Figure:
+def resolution_breakdown(threads: Sequence[ThreadSummary], label: Callable[[str], str] = str) -> go.Figure:
     """How negotiation threads ended (count per resolution; ``open`` if unresolved).
 
     Args:
         threads: Negotiation threads.
+        label: Turns a resolution code into the axis label (the dashboard passes plain words).
 
     Returns:
         A single horizontal-bar trace, largest count on top.
@@ -612,8 +657,8 @@ def resolution_breakdown(threads: Sequence[ThreadSummary]) -> go.Figure:
     if not counts:
         return empty_figure(title, "No negotiation threads (B0 does not negotiate).")
     ordered = sorted(counts.items(), key=lambda kv: (kv[1], kv[0]))
-    fig = go.Figure(go.Bar(
-        orientation="h", y=[k for k, _ in ordered], x=[v for _, v in ordered], marker={"color": SLOT[0]},
+    fig = go.Figure(go.Bar(  # neutral slate bars: strong blue means Full
+        orientation="h", y=[label(k) for k, _ in ordered], x=[v for _, v in ordered], marker={"color": "#33404D"},
         text=[v for _, v in ordered], textposition="outside", cliponaxis=False, width=0.4,
         hovertemplate="%{y}: %{x} thread(s)<extra></extra>",
     ))

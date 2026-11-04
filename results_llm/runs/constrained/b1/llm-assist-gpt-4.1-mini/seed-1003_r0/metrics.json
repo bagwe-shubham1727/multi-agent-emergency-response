@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-assist-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 114,
+    "ambulance_utilisation": 0.9468888888888889,
+    "black_victims": 2,
+    "conflicts": 4,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 4,
+      "FLOAT_STAFF": 0,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 0,
+      "UNIT_CONTENTION": 0
+    },
+    "controller_omissions": 0,
+    "deteriorated": 2,
+    "diversions": 0,
+    "doctor_utilisation": 0.2693518518518518,
+    "door_to_doctor_mean_min": 1.624137931034483,
+    "er_utilisation": 0.44131944444444443,
+    "fallbacks": 9,
+    "float_staff_lent": 0,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 13,
+    "messages_by_type": {
+      "ACCEPT": 21,
+      "COMMIT": 0,
+      "COUNTER": 0,
+      "ESCALATE": 0,
+      "INFORM": 28,
+      "PRIORITY_REPORT": 33,
+      "PROPOSE": 25,
+      "REJECT": 4,
+      "REQUEST": 0
+    },
+    "messages_total": 111,
+    "nurse_utilisation": 0.13435897435897434,
+    "patients_total": 31,
+    "red_in_window": 5,
+    "red_in_window_rate": 0.5555555555555556,
+    "red_response_mean_min": 21.771428571428572,
+    "red_total": 9,
+    "resolutions": {
+      "ACCEPTED": 17,
+      "ACCEPTED_AFTER_REJECT": 4,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 0,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 0
+    },
+    "responder_utilisation": 0.43407407407407406,
+    "response_time_mean_min": 31.015384615384615,
+    "response_time_p90_min": 58.040000000000006,
+    "served_rate": 0.9354838709677419,
+    "survival_weighted_score": 0.7580645161290323,
+    "unserved_critical": 0,
+    "victims_served": 29
+  },
+  "run_id": "constrained-b1-llm-assist-gpt-4.1-mini-s1003-r0",
+  "spec": {
+    "backend": "llm-assist",
+    "condition": "b1",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "constrained",
+    "seed": 1003
+  }
+}

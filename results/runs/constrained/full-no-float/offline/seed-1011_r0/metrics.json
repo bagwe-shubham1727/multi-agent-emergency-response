@@ -2,7 +2,7 @@
   "backend_label": "offline",
   "events_file": null,
   "metrics": {
-    "agent_calls": 143,
+    "agent_calls": 144,
     "ambulance_utilisation": 0.9326666666666666,
     "black_victims": 0,
     "conflicts": 13,

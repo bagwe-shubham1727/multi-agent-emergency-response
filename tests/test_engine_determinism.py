@@ -268,3 +268,12 @@ def test_guard_only_run_keeps_invariants(real_scenarios: Mapping[str, Scenario])
 
     assert result.violations == ()
     assert _events(result.records, SimEventType.CONTROLLER_OMISSION)
+
+
+def test_atomic_write_replaces_whole_file_and_leaves_no_temp(tmp_path: Path) -> None:
+    from emergency_sim.eventlog import write_text_atomic
+
+    path = tmp_path / "sub" / "metrics.json"
+    write_text_atomic(path, "old\n")
+    write_text_atomic(path, "new\n")
+    assert path.read_text() == "new\n" and [p.name for p in path.parent.iterdir()] == ["metrics.json"]

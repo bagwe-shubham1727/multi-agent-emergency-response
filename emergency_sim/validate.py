@@ -103,7 +103,7 @@ def check_scenario(d):
           all(float(r["ambulance_min"]) > 0 for r in rows if float(r["distance_km"]) > 0),
           f"{len(rows)} rows for {n_nodes} nodes")
     sym = {(r["from_id"], r["to_id"]): r["ambulance_min"] for r in rows}
-    check("travel times symmetric", all(sym[(a, b)] == sym[(b, a)] for a, b in sym))
+    check("travel times symmetric", all(sym[(a, b)] == sym.get((b, a)) for a, b in sym))
 
     c = datagen.cluster_contention(incidents, ambulances)
     if c:

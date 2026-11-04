@@ -297,8 +297,11 @@ def fixture_messages() -> list[MessageRecord]:
         _msg("M-0008", 9, H1, DISPATCH_AGENT, MessageType.REJECT, DeclineAction(reason="NO_BEDS"), "NEG-0004",
              incident="INC-02", reply="M-0007"),
         _msg("M-0009", 9, DISPATCH_AGENT, H2, MessageType.PROPOSE, admit3b, "NEG-0004", incident="INC-02", rnd=2),
-        _msg("M-0010", 9, H2, DISPATCH_AGENT, MessageType.ACCEPT, admit3b, "NEG-0004", incident="INC-02",
-             reply="M-0009", rnd=2),
+        # Real logs close every accepted proposal with a CommitAction.
+        _msg("M-0010", 9, H2, DISPATCH_AGENT, MessageType.ACCEPT, CommitAction(
+            case_id=None, option_id=None, resolution=Resolution.ACCEPTED_AFTER_REJECT,
+            actions=(AssignTransport(unit_id="AMB-02", hospital_id="H2", reserve_beds=True),)),
+             "NEG-0004", incident="INC-02", reply="M-0009", rnd=2),
         _msg("M-0011", 12, H2, ALLOCATION_AGENT, MessageType.REQUEST, StaffRequestAction(
             hospital_id="H2", role=StaffRole.DOCTOR, skill="emergency"), "NEG-0005", incident="INC-02"),
         _msg("M-0012", 14, ALLOCATION_AGENT, H2, MessageType.COMMIT, CommitAction(
@@ -538,7 +541,7 @@ def test_negotiation_threads_summarise_each_conversation(run: replay.RunLog) -> 
 def test_thread_is_open_until_answered(run: replay.RunLog) -> None:
     threads = replay.threads_from_messages(replay.messages_until(run, 12))
     assert threads[-1].conversation_id == "NEG-0005" and threads[-1].resolution is None
-    assert replay.thread_row(threads[-1])["resolution"] == "open"
+    assert replay.thread_row(threads[-1])["resolution"] == "still open"
 
 
 def test_thread_row_shows_sequence_and_conflict(run: replay.RunLog) -> None:
@@ -550,12 +553,10 @@ def test_thread_row_shows_sequence_and_conflict(run: replay.RunLog) -> None:
 @pytest.mark.parametrize(
     ("last", "expected"),
     [
-        (f.message("M-2", type=MessageType.INFORM, sender=DISPATCH_AGENT), "FORCED_ADMISSION"),
-        (f.message("M-2", type=MessageType.INFORM, rationale="ENGINE_REJECTED: beds raced"), "ENGINE_REJECTED"),
-        (f.message("M-2", type=MessageType.REJECT, sender=ALLOCATION_AGENT,
-                   proposed_action=DeclineAction(reason="no float")), "COUNTER_DECLINED"),
-        (f.message("M-2", type=MessageType.ACCEPT), "ACCEPTED"),
         (f.commit_message(), "RA_COMMIT"),
+        # Without a CommitAction a thread is open, whatever its closing message says.
+        (f.message("M-2", type=MessageType.INFORM, rationale="ENGINE_REJECTED: beds raced"), None),
+        (f.message("M-2", type=MessageType.ACCEPT), None),
         (f.message("M-2", type=MessageType.REJECT, proposed_action=DeclineAction(reason="NO_BEDS")), None),
     ],
 )
@@ -740,7 +741,7 @@ def test_decision_trace_is_in_protocol_order(run: replay.RunLog) -> None:
     assert {r.kind for r in rows} == {"message", "agent call", "action"}
     assert not any(r.open_request for r in rows)
     fallback = next(r for r in rows if r.kind == "agent call" and r.actor == ALLOCATION_AGENT)
-    assert fallback.summary.startswith("[policy_fallback]") and "call:model_error" in fallback.detail
+    assert fallback.summary.startswith("[rules (fallback)]") and "call:model_error" in fallback.detail
 
 
 def test_decision_trace_flags_unanswered_requests(run: replay.RunLog) -> None:
@@ -865,3 +866,60 @@ def test_load_summary_falls_back_to_metrics_files(tmp_path: Path, monkeypatch: p
     (tmp_path / "runs").mkdir()
     monkeypatch.setattr(replay, "_summary_from_metrics", lambda results_dir: summary_frame())
     assert len(replay.load_summary(tmp_path)) == 12
+
+
+# --- Opening minute, units table and the verdict -----------------------------------
+
+
+def test_busiest_minute_is_the_first_peak_of_waiting_victims(run: replay.RunLog) -> None:
+    peak = replay.busiest_minute(run)
+    waiting = [sum(v.status is VictimStatus.WAITING for i in s.view.incidents for v in i.victims)
+               for s in run.snapshots]
+    assert max(waiting) > 0
+    assert peak == run.snapshots[waiting.index(max(waiting))].t_min
+
+
+def test_unit_rows_say_where_each_unit_is_heading(run: replay.RunLog) -> None:
+    view = replay.snapshot_at(run, 10).view
+    rows = replay.unit_rows(view)
+    assert [r["unit"] for r in rows] == [u.unit_id for u in view.units]
+    assert all(r["patients aboard"] == len(u.load_victim_ids) for r, u in zip(rows, view.units, strict=True))
+
+
+def _paired(rows: list[tuple[str, str, int, int, int, float, float]]) -> pd.DataFrame:
+    return pd.DataFrame([{"scenario": "surge", "backend": "offline", "treatment": "full", "baseline": b,
+                          "metric": m, "n": n, "mean_diff": d, "std_diff": 0.0, "wins": w, "ties": n - w - lo,
+                          "losses": lo, "sign_test_p": p} for b, m, n, w, lo, d, p in rows])
+
+
+def test_verdict_words_follow_the_sign_test() -> None:
+    paired = _paired([
+        ("b0-cues", "survival_weighted_score", 21, 15, 4, 0.036, 0.019),
+        ("b0-cues", "red_in_window_rate", 21, 10, 7, 0.01, 0.63),
+        ("b0-cues", "response_time_mean_min", 21, 4, 17, 2.1, 0.007),  # lower is better: Full worse
+        ("b0-cues", "unserved_critical", 21, 5, 5, 0.0, 1.0),
+        ("b1", "survival_weighted_score", 21, 9, 9, 0.0, 1.0),
+    ])
+    assert replay.verdict_baselines(paired, "surge", "offline") == ["b0-cues", "b1"]  # fairest first
+    assert replay.verdict_baselines(paired, "normal", "offline") == []
+    rows = replay.verdict_rows(paired, "surge", "offline", "b0-cues")
+    assert [(r.metric, r.verdict) for r in rows] == [
+        ("survival_weighted_score", "clearly better"), ("red_in_window_rate", "no clear difference"),  # p = 0.63
+        ("response_time_mean_min", "clearly worse"), ("unserved_critical", "no clear difference")]
+    trend = replay.verdict_rows(_paired([("b0-cues", "survival_weighted_score", 21, 13, 5, 0.02, 0.10)]),
+                                "surge", "offline", "b0-cues")
+    assert trend[0].verdict == "tended to be better"  # 0.05 <= p < 0.2
+    assert (rows[0].better, rows[0].worse, rows[0].n) == (15, 4, 21)
+
+
+def test_verdict_of_an_llm_run_without_paired_files_is_empty(tmp_path: Path) -> None:
+    assert replay.load_paired(tmp_path).empty
+    assert replay.verdict_baselines(pd.DataFrame(), "surge", "offline") == []
+
+
+def test_decided_by_names_the_llm_or_the_rules(run: replay.RunLog) -> None:
+    fallback = next(c for c in run.agent_calls if c.source == "policy_fallback")
+    assert replay.decided_by(fallback) == "rules (fallback)"
+    model = next(c for c in run.agent_calls if c.source == "model")
+    assert replay.decided_by(model) == "rules"  # the offline backend's "model" is the rule-based policy
+    assert replay.decided_by(model.model_copy(update={"backend": "llm-gpt-4.1-mini"})) == "LLM"

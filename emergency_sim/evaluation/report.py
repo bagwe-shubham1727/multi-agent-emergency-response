@@ -28,9 +28,10 @@ from emergency_sim.evaluation.runner import (
     read_result,
 )
 
-HIGHER_IS_BETTER: Final = frozenset(
-    {"served_rate", "victims_served", "red_in_window", "red_in_window_rate", "survival_weighted_score"}
-)
+HIGHER_IS_BETTER: Final = frozenset({
+    "served_rate", "victims_served", "red_in_window", "red_in_window_rate",
+    "survival_weighted_score", "incidents_reached",
+})
 DEFAULT_PAIRS: Final = (
     (Condition.FULL, Condition.B0),
     (Condition.FULL, Condition.B0_CUES),

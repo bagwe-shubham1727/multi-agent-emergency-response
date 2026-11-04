@@ -344,17 +344,20 @@ class _IncidentDispatcher:
                 break
             if self._dispatch(unit, incident):
                 seats += unit.seats
-        non_red_waiting = any(
+        non_red = sum(
             v.status is VictimStatus.WAITING and v.triage is not Triage.RED
             for v in incident.victims
         )
-        accept = is_ambulance if non_red_waiting else is_als
+        bls_seats = 0  # a BLS cannot carry RED, so BLS seats only cover the non-RED patients
         while seats < need.est_patients_remaining:
+            accept = is_ambulance if bls_seats < non_red else is_als
             unit = nearest_unit(self._free, incident.x, incident.y, accept)
             if unit is None:
                 return
             if self._dispatch(unit, incident):
                 seats += unit.seats
+                if not is_als(unit):
+                    bls_seats += unit.seats
 
     def _dispatch(self, unit: UnitView, incident: IncidentView) -> bool:
         """Applies a dispatch and removes the unit from the free set.

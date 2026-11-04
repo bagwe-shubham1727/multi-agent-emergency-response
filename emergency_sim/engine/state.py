@@ -9,6 +9,7 @@ Derived quantities (beds occupied, staff load, the ER queue) are computed from
 victim statuses rather than stored twice, so they cannot drift apart.
 """
 
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Final, Literal
@@ -537,6 +538,20 @@ def _incident_states(scenario: Scenario) -> tuple[dict[str, IncidentState], dict
     return incidents, victims
 
 
+def _check_unique_ids(kind: str, ids: list[str]) -> None:
+    """Raises if an id repeats; a dict keyed by id would silently drop the earlier item.
+
+    Args:
+        kind: What the ids name, for the message.
+        ids: The ids.
+
+    Raises:
+        EngineError: On the first repeated id.
+    """
+    if duplicates := sorted(i for i, n in Counter(ids).items() if n > 1):
+        raise EngineError(f"duplicate {kind} id {duplicates[0]}")
+
+
 def from_scenario(scenario: Scenario) -> WorldState:
     """Builds the initial world state of a scenario.
 
@@ -549,11 +564,12 @@ def from_scenario(scenario: Scenario) -> WorldState:
     Raises:
         EngineError: If ids collide.
     """
+    _check_unique_ids("unit", [a.id for a in scenario.ambulances] + [r.id for r in scenario.responders])
+    _check_unique_ids("hospital", [h.id for h in scenario.hospitals])
+    _check_unique_ids("staff", [s.id for s in scenario.staff])
+    _check_unique_ids("incident", [i.incident_id for i in scenario.incidents])
     units = {a.id: _ambulance_state(a) for a in scenario.ambulances}
-    for r in scenario.responders:
-        if r.id in units:
-            raise EngineError(f"duplicate unit id {r.id}")
-        units[r.id] = _responder_state(r)
+    units |= {r.id: _responder_state(r) for r in scenario.responders}
     incidents, victims = _incident_states(scenario)
     hospitals = {h.id: HospitalState(spec=h, t0_beds=h.er_occupied_t0) for h in scenario.hospitals}
     staff = {

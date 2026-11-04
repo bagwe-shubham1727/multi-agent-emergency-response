@@ -123,13 +123,14 @@ def _hospital_spec(spec: HospitalSpec, params: PolicyParams) -> AgentSpec:
 
 
 def agent_specs(
-    hospitals: Sequence[HospitalSpec], params: PolicyParams = PolicyParams()
+    hospitals: Sequence[HospitalSpec], params: PolicyParams = PolicyParams(), *, dispatch_hints: bool = False
 ) -> tuple[AgentSpec, ...]:
     """Builds the agent roster for a scenario's hospitals.
 
     Args:
         hospitals: Scenario hospitals; one Hospital Coordination agent each.
         params: Policy parameters quoted in the instructions.
+        dispatch_hints: Give the Dispatch agent the ``dispatch_hints`` tool and its rules.
 
     Returns:
         Specs in the order assessment, dispatch, hospitals by id, allocation.
@@ -140,8 +141,8 @@ def agent_specs(
         assessment_evidence,
     )
     dispatcher = AgentSpec(
-        DISPATCH_AGENT, AgentRole.DISPATCH, instructions.dispatch_instructions(params),
-        tools.dispatch_tools(), DispatchInput, DispatchOutput, cast(Policy, dispatch),
+        DISPATCH_AGENT, AgentRole.DISPATCH, instructions.dispatch_instructions(params, hints=dispatch_hints),
+        tools.dispatch_tools(hints=dispatch_hints), DispatchInput, DispatchOutput, cast(Policy, dispatch),
         dispatch_evidence,
     )
     allocation = AgentSpec(

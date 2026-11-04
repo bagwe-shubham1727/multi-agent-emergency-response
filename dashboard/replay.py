@@ -73,8 +73,15 @@ from emergency_sim.domain.messages import (
     hospital_agent_name,
 )
 from emergency_sim.domain.outcomes import RunMetrics
-from emergency_sim.evaluation.metrics import kpis_at
-from emergency_sim.domain.views import IncidentView, PublicView, StaffView, UnitView
+from emergency_sim.domain.views import IncidentView, PublicView, UnitView
+from emergency_sim.evaluation.metrics import (
+    BED_REJECTION,
+    is_conflict as messages_conflict,
+    is_eligible,
+    kpis_at,
+    ratio,
+    used_fallback,
+)
 from emergency_sim.eventlog import read_log
 
 LOGGER = logging.getLogger(__name__)
@@ -88,12 +95,9 @@ NEGOTIATION_TYPES: Final = frozenset({
     MessageType.PROPOSE, MessageType.ACCEPT, MessageType.REJECT, MessageType.COUNTER,
     MessageType.REQUEST, MessageType.ESCALATE, MessageType.COMMIT,
 })
-CONFLICT_TYPES: Final = frozenset({MessageType.REJECT, MessageType.COUNTER, MessageType.ESCALATE})
 REQUEST_TYPES: Final = frozenset({MessageType.PROPOSE, MessageType.REQUEST, MessageType.ESCALATE})
-BED_REJECTION: Final = "BED_REJECTION"
 TRANSPORT: Final = "TRANSPORT"
 CONTROLLER_ROLE: Final = "controller"
-RESOLUTION_TOKEN: Final = re.compile(r"\b(" + "|".join(r.value for r in Resolution) + r")\b")
 UNIT_OPTION_VERBS: Final = frozenset({"ASSIGN", "DIVERT"})
 # Scenario display order (lightest to hardest); unknown scenarios sort after, by name.
 SCENARIO_ORDER: Final = ("normal", "surge", "constrained")
@@ -296,6 +300,20 @@ def all_records(run: RunLog) -> list[LogRecord]:
 def horizon_of(run: RunLog) -> float:
     """Returns the run's horizon in minutes."""
     return run.start.scenario_data.horizon_min
+
+
+def busiest_minute(run: RunLog) -> float:
+    """The first snapshot minute with the most victims waiting on scene (0 if none ever wait).
+
+    The replay opens here, so a first look shows the city under load rather
+    than empty at minute 0.
+    """
+    best_t, best = 0.0, 0
+    for snap in run.snapshots:
+        waiting = sum(v.status is VictimStatus.WAITING for i in snap.view.incidents for v in i.victims)
+        if waiting > best:
+            best_t, best = snap.t_min, waiting
+    return best_t
 
 
 # --- Time slicing -----------------------------------------------------------
@@ -575,9 +593,18 @@ def event_rows(events: Sequence[SimEventRecord]) -> list[dict[str, Any]]:
     ]
 
 
-def _eligible(staff: StaffView) -> bool:
-    """Staff counted as capacity: on shift, or still carrying patients (holdover)."""
-    return staff.on_shift or staff.load > 0
+def unit_rows(view: PublicView) -> list[dict[str, Any]]:
+    """One row per ambulance and responder team: what it is doing and where it is heading."""
+    return [
+        {
+            "unit": u.unit_id,
+            "type": u.unit_type,
+            "status": u.status.value,
+            "heading to": u.destination_id or "",
+            "patients aboard": len(u.load_victim_ids),
+        }
+        for u in view.units
+    ]
 
 
 @dataclass(frozen=True)
@@ -629,19 +656,14 @@ class ResourceSummary:
     float_lent: int
 
 
-def ratio(numerator: float, denominator: float) -> float:
-    """``numerator / denominator``, or 0.0 when the denominator is 0."""
-    return numerator / denominator if denominator else 0.0
-
-
 def _units_of(view: PublicView, unit_class: UnitClass) -> list[UnitView]:
     """Units of one class."""
     return [u for u in view.units if u.unit_class is unit_class]
 
 
 def _staff_totals(view: PublicView, role: StaffRole) -> tuple[int, int, int]:
-    """(eligible count, load, capacity) of one role over all hospitals."""
-    members = [s for h in view.hospitals for s in h.staff if s.role is role and _eligible(s)]
+    """(eligible count, load, capacity) of one role over all hospitals, by the metric's rule."""
+    members = [s for h in view.hospitals for s in h.staff if s.role is role and is_eligible(s, h.staff)]
     return len(members), sum(s.load for s in members), sum(s.max_patients for s in members)
 
 
@@ -753,7 +775,7 @@ def unit_intervals(run: RunLog) -> list[UnitInterval]:
                 continue
             if current is not None:
                 done.append(current)
-            label = f"{unit.unit_id} ({unit.unit_type})"
+            label = f"{unit.unit_id} ({unit.unit_type.replace("_", " ")})"
             open_[unit.unit_id] = UnitInterval(unit.unit_id, label, group, unit.status.value, snap.t_min, end)
     done.extend(open_.values())
     return sorted(done, key=lambda i: (i.unit_id, i.start))
@@ -866,12 +888,6 @@ def thread_resolution(messages: Sequence[Message]) -> str | None:
     anything else (a hospital's REJECT, a pending PROPOSE / COUNTER /
     ESCALATE / REQUEST) means it is still open.
 
-    Logs without any ``CommitAction`` (older or hand-made) fall back to
-    heuristics: a ``Resolution`` token in the closing rationale; ACCEPT (after
-    a REJECT -> ``ACCEPTED_AFTER_REJECT``); a dispatch INFORM carrying an
-    admission (``FORCED_ADMISSION``); a REJECT from resource allocation
-    (``COUNTER_DECLINED``).
-
     Args:
         messages: The thread's messages in log order.
 
@@ -883,23 +899,6 @@ def thread_resolution(messages: Sequence[Message]) -> str | None:
     last = messages[-1]
     if isinstance(last.proposed_action, CommitAction):
         return last.proposed_action.resolution.value
-    if _commits(messages):
-        return None
-    return _legacy_resolution(messages)
-
-
-def _legacy_resolution(messages: Sequence[Message]) -> str | None:
-    """Heuristic resolution of a thread whose messages carry no ``CommitAction``."""
-    last = messages[-1]
-    if token := RESOLUTION_TOKEN.search(last.rationale):
-        return token.group(1)
-    if last.type is MessageType.ACCEPT:
-        rejected = any(m.type in (MessageType.REJECT, MessageType.COUNTER) for m in messages[:-1])
-        return (Resolution.ACCEPTED_AFTER_REJECT if rejected else Resolution.ACCEPTED).value
-    if last.type is MessageType.INFORM and isinstance(last.proposed_action, AdmitAction):
-        return Resolution.FORCED_ADMISSION.value
-    if last.type is MessageType.REJECT and last.sender == ALLOCATION_AGENT:
-        return Resolution.COUNTER_DECLINED.value
     return None
 
 
@@ -969,7 +968,7 @@ def negotiation_threads(run: RunLog) -> list[ThreadSummary]:
 
 def is_conflict(thread: ThreadSummary) -> bool:
     """True if the thread contains a REJECT, COUNTER or ESCALATE (plan section 6)."""
-    return any(m.type in CONFLICT_TYPES for m in thread.messages)
+    return messages_conflict(thread.messages)
 
 
 def thread_row(thread: ThreadSummary) -> dict[str, Any]:
@@ -988,7 +987,7 @@ def thread_row(thread: ThreadSummary) -> dict[str, Any]:
         "t (min)": thread.t_min,
         "incident": thread.incident_id,
         "kind": thread.kind,
-        "resolution": thread.resolution or "open",
+        "resolution": thread.resolution or "still open",
         "conflict": is_conflict(thread),
         "contested resource": thread.contested_resource,
         "sequence": " > ".join(m.type.value for m in thread.messages),
@@ -1007,7 +1006,7 @@ def thread_label(thread: ThreadSummary) -> str:
     Returns:
         The label.
     """
-    return f"{thread.conversation_id} · t={thread.t_min:g} · {thread.kind} · {thread.resolution or 'open'}"
+    return f"{thread.conversation_id} · t={thread.t_min:g} · {thread.kind} · {thread.resolution or 'still open'}"
 
 
 # --- Agent activity ---------------------------------------------------------
@@ -1036,11 +1035,6 @@ class AgentStatus:
     last_decision: str
     fallbacks: int
     pending: tuple[str, ...]
-
-
-def used_fallback(call: AgentCallRecord) -> bool:
-    """True if the call fell back to the policy wholly or in part."""
-    return call.source == "policy_fallback" or bool(call.fallbacks)
 
 
 def agent_roster(run: RunLog) -> list[tuple[str, str]]:
@@ -1240,6 +1234,13 @@ def decision_times(run: RunLog) -> list[float]:
     return sorted({r.t_min for r in records})
 
 
+def decided_by(call: AgentCallRecord) -> str:
+    """Who made a call's decision: the LLM, the rules standing in for it, or the rule-based agents."""
+    if call.source == "policy_fallback":
+        return "rules (fallback)"
+    return "LLM" if call.backend.startswith("llm") else "rules"
+
+
 def _call_detail(call: AgentCallRecord) -> str:
     """Tool calls and fallbacks of an agent call, as one line."""
     tools = ", ".join(tc.name for tc in call.tool_calls) or "none"
@@ -1269,7 +1270,7 @@ def decision_trace(run: RunLog, t_point: float) -> list[TraceRow]:
     for call in run.agent_calls:
         if abs(call.t_min - t_point) <= TIME_EPS:
             rows.append(TraceRow(call.seq, "agent call", call.agent,
-                                 f"[{call.source}] {summarise_output(call.output)}", _call_detail(call), False))
+                                 f"[{decided_by(call)}] {summarise_output(call.output)}", _call_detail(call), False))
     for act in run.actions:
         if abs(act.t_min - t_point) <= TIME_EPS:
             result = "ok" if act.ok else f"rejected: {act.reason} {act.detail}".strip()
@@ -1378,3 +1379,84 @@ def load_summary(results_dir: Path) -> pd.DataFrame:
         return pd.DataFrame(columns=list(SUMMARY_COLUMNS))
     frame = frame.astype({"scenario": str, "condition": str, "backend": str, "metric": str})
     return frame.sort_values(["scenario", "metric", "condition", "backend"], ignore_index=True)
+
+
+# --- Verdict: Full against a baseline, paired by seed ----------------------------
+
+
+# Baselines Full is compared with, fairest first: B0-cues has the agents' information but no agents.
+VERDICT_BASELINES: Final = ("b0-cues", "b0", "b1")
+VERDICT_METRICS: Final = ("survival_weighted_score", "red_in_window_rate", "response_time_mean_min",
+                          "unserved_critical")
+VERDICT_ALPHA: Final = 0.05
+# Above this p-value a lead in seed counts is treated as noise, not as a tendency.
+VERDICT_TREND_P: Final = 0.2
+
+
+@dataclass(frozen=True)
+class VerdictRow:
+    """Full minus a baseline on one metric, over the seeds both ran.
+
+    Attributes:
+        metric: Metric name.
+        n: Paired seeds.
+        mean_diff: Mean of Full minus baseline.
+        better: Seeds on which Full did better (direction-aware).
+        worse: Seeds on which Full did worse.
+        p: Exact two-sided sign-test p-value.
+        verdict: "clearly better", "tended to be better", "no clear difference",
+            "tended to be worse" or "clearly worse".
+    """
+
+    metric: str
+    n: int
+    mean_diff: float
+    better: int
+    worse: int
+    p: float
+    verdict: str
+
+
+def load_paired(results_dir: Path) -> pd.DataFrame:
+    """Paired per-seed differences of every default condition pair (empty without metrics.json files)."""
+    from emergency_sim.evaluation.report import load_results, paired_differences  # noqa: PLC0415
+    results = load_results(results_dir) if (results_dir / "runs").is_dir() else []
+    return paired_differences(results) if results else pd.DataFrame()
+
+
+def _verdict(better: int, worse: int, p: float) -> str:
+    """Words for a paired comparison.
+
+    "Clearly" needs p < ``VERDICT_ALPHA``; "tended to" needs p < ``VERDICT_TREND_P``;
+    anything weaker is "no clear difference", however the seeds split.
+    """
+    if better == worse or p >= VERDICT_TREND_P:
+        return "no clear difference"
+    word = "better" if better > worse else "worse"
+    return f"clearly {word}" if p < VERDICT_ALPHA else f"tended to be {word}"
+
+
+def verdict_baselines(paired: pd.DataFrame, scenario: str, backend: str) -> list[str]:
+    """Baselines with a paired Full comparison for this scenario and backend, fairest first."""
+    if paired.empty:
+        return []
+    rows = paired[(paired["scenario"] == scenario) & (paired["backend"] == backend)
+                  & (paired["treatment"] == "full")]
+    present = set(rows["baseline"])
+    return [b for b in VERDICT_BASELINES if b in present]
+
+
+def verdict_rows(paired: pd.DataFrame, scenario: str, backend: str, baseline: str) -> list[VerdictRow]:
+    """Full against ``baseline`` on ``VERDICT_METRICS`` (metrics without data are left out)."""
+    rows = paired[(paired["scenario"] == scenario) & (paired["backend"] == backend)
+                  & (paired["treatment"] == "full") & (paired["baseline"] == baseline)]
+    by_metric = {r["metric"]: r for r in rows.to_dict("records")}
+    out = []
+    for metric in VERDICT_METRICS:
+        r = by_metric.get(metric)
+        if r is None or pd.isna(r["mean_diff"]):
+            continue
+        better, worse, p = int(r["wins"]), int(r["losses"]), float(r["sign_test_p"])
+        out.append(VerdictRow(metric, int(r["n"]), float(r["mean_diff"]), better, worse, p,
+                              _verdict(better, worse, p)))
+    return out

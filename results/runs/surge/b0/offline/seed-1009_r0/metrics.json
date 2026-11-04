@@ -3,7 +3,7 @@
   "events_file": null,
   "metrics": {
     "agent_calls": 0,
-    "ambulance_utilisation": 0.9176851851851852,
+    "ambulance_utilisation": 0.9162962962962963,
     "black_victims": 1,
     "conflicts": 0,
     "conflicts_by_kind": {
@@ -17,9 +17,9 @@
     "controller_omissions": 0,
     "deteriorated": 2,
     "diversions": 0,
-    "doctor_utilisation": 0.2533179012345679,
+    "doctor_utilisation": 0.2557484567901235,
     "door_to_doctor_mean_min": 0.08461538461538454,
-    "er_utilisation": 0.3848958333333333,
+    "er_utilisation": 0.3873263888888889,
     "fallbacks": 0,
     "float_staff_lent": 0,
     "hospital_full_on_arrival": 0,
@@ -37,7 +37,7 @@
       "REQUEST": 0
     },
     "messages_total": 0,
-    "nurse_utilisation": 0.19049088771310996,
+    "nurse_utilisation": 0.19234273956496173,
     "patients_total": 47,
     "red_in_window": 4,
     "red_in_window_rate": 0.26666666666666666,
@@ -54,8 +54,8 @@
       "RA_COMMIT": 0
     },
     "responder_utilisation": 0.6794444444444444,
-    "response_time_mean_min": 39.074999999999996,
-    "response_time_p90_min": 76.55999999999999,
+    "response_time_mean_min": 36.050000000000004,
+    "response_time_p90_min": 71.73,
     "served_rate": 0.8297872340425532,
     "survival_weighted_score": 0.5638297872340425,
     "unserved_critical": 3,

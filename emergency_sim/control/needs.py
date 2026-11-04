@@ -167,11 +167,6 @@ def missing_responder_caps(
     return [c for c in incident.required_responder_capabilities if c not in covered]
 
 
-def _team_capabilities(unit: UnitView) -> set[str]:
-    """Returns what a responder team covers under the public access rule."""
-    return effective_capabilities(unit.capabilities)
-
-
 def access_wait(
     incident: IncidentView, units: Sequence[UnitView], params: PolicyParams
 ) -> float | None:
@@ -207,7 +202,7 @@ def access_wait(
             continue
         etas = [
             geo.travel_time((u.x, u.y), (incident.x, incident.y), UnitClass.RESPONDER.value)
-            for u in en_route if cap.value in _team_capabilities(u)
+            for u in en_route if cap.value in effective_capabilities(u.capabilities)
         ]
         if not etas:
             return None

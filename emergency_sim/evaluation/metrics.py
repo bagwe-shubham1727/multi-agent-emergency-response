@@ -109,7 +109,7 @@ def _mean(values: Sequence[float]) -> float | None:
     return float(np.mean(values)) if values else None
 
 
-def _ratio(numerator: float, denominator: float) -> float:
+def ratio(numerator: float, denominator: float) -> float:
     """Returns ``numerator / denominator``, or 0.0 when the denominator is 0."""
     return numerator / denominator if denominator > 0 else 0.0
 
@@ -164,14 +164,14 @@ def _victim_metrics(outcomes: RunOutcomes) -> dict[str, object]:
     return {
         "patients_total": len(patients),
         "victims_served": served,
-        "served_rate": _ratio(served, len(patients)),
+        "served_rate": ratio(served, len(patients)),
         "red_total": len(reds),
         "red_in_window": red_in_window,
         "red_in_window_rate": red_in_window / len(reds) if reds else None,
         "unserved_critical": sum(not _cared_by(v, horizon) for v in reds),
         "deteriorated": sum(v.deteriorated_at_min is not None for v in patients),
         "black_victims": len(outcomes.victims) - len(patients),
-        "survival_weighted_score": _ratio(in_window_weight, sum(weights)),
+        "survival_weighted_score": ratio(in_window_weight, sum(weights)),
         "red_response_mean_min": _mean(red_response),
         "door_to_doctor_mean_min": _mean(door_to_doctor),
     }
@@ -191,7 +191,7 @@ def _response_metrics(outcomes: RunOutcomes) -> dict[str, object]:
 # --------------------------------------------------------------------------- utilisation
 
 
-def _is_eligible(member: StaffView, colleagues: Sequence[StaffView]) -> bool:
+def is_eligible(member: StaffView, colleagues: Sequence[StaffView]) -> bool:
     """Whether a staff member at a hospital may take patients (on shift or holdover).
 
     Holdover: an off-shift member stays eligible if, for at least one of its
@@ -213,7 +213,7 @@ def _staff_ratio(view: PublicView, role: StaffRole) -> tuple[int, int]:
     load = capacity = 0
     for hospital in view.hospitals:
         for member in hospital.staff:
-            if member.role == role and _is_eligible(member, hospital.staff):
+            if member.role == role and is_eligible(member, hospital.staff):
                 load += member.load
                 capacity += member.max_patients
     return load, capacity
@@ -234,10 +234,10 @@ def _utilisation_metrics(outcomes: RunOutcomes, records: Sequence[LogRecord]) ->
         for v in views
     )
     return {
-        "ambulance_utilisation": _ratio(
+        "ambulance_utilisation": ratio(
             sum(busy for _, busy in outcomes.ambulance_busy_min), outcomes.ambulances_in_service * horizon
         ),
-        "responder_utilisation": _ratio(
+        "responder_utilisation": ratio(
             sum(busy for _, busy in outcomes.responder_busy_min), len(outcomes.responder_busy_min) * horizon
         ),
         "er_utilisation": _mean_ratio(beds),
@@ -260,12 +260,17 @@ def _event_metrics(records: Sequence[LogRecord]) -> dict[str, object]:
     }
 
 
+def used_fallback(call: AgentCallRecord) -> bool:
+    """Whether an agent call fell back to the policy, wholly or in part."""
+    return call.source == FALLBACK_SOURCE or bool(call.fallbacks)
+
+
 def _agent_metrics(records: Sequence[LogRecord]) -> dict[str, object]:
     """Agent-call and fallback counts."""
     calls = [r for r in records if isinstance(r, AgentCallRecord)]
     return {
         "agent_calls": len(calls),
-        "fallbacks": sum(c.source == FALLBACK_SOURCE or bool(c.fallbacks) for c in calls),
+        "fallbacks": sum(used_fallback(c) for c in calls),
     }
 
 
@@ -280,7 +285,7 @@ def _threads(messages: Iterable[Message]) -> dict[str, list[Message]]:
     return threads
 
 
-def _is_conflict(thread: Sequence[Message]) -> bool:
+def is_conflict(thread: Sequence[Message]) -> bool:
     """Whether a thread contains a REJECT, COUNTER or ESCALATE."""
     return any(m.type in CONFLICT_TYPES for m in thread)
 
@@ -309,7 +314,7 @@ def _thread_kinds(threads: Mapping[str, Sequence[Message]]) -> dict[str, int]:
     }
     counts = Counter[str]()
     for thread in threads.values():
-        if not _is_conflict(thread):
+        if not is_conflict(thread):
             continue
         kinds = {k for m in thread if (k := _case_kind(m, case_kinds)) is not None}
         counts.update(kind.value for kind in kinds)
@@ -393,7 +398,7 @@ def _message_metrics(records: Sequence[LogRecord]) -> dict[str, object]:
     return {
         "messages_total": len(messages),
         "messages_by_type": {t.value: type_counts[t] for t in MessageType},
-        "conflicts": sum(_is_conflict(thread) for thread in threads.values()),
+        "conflicts": sum(is_conflict(thread) for thread in threads.values()),
         "conflicts_by_kind": {kind: kind_counts[kind] for kind in CONFLICT_KINDS},
         "resolutions": _resolutions(threads),
     }
@@ -446,7 +451,7 @@ def kpis_at(outcomes: RunOutcomes, records: Sequence[LogRecord], t: float) -> Kp
         red_in_window=sum(_cared_by(v, t) and _cared_by(v, v.deadline_min) for v in reds),
         red_missed=sum(not _cared_by(v, v.deadline_min) for v in past_deadline),
         unserved_critical_overdue=sum(not _cared_by(v, t) for v in past_deadline),
-        conflicts=sum(_is_conflict(thread) for thread in threads.values()),
+        conflicts=sum(is_conflict(thread) for thread in threads.values()),
         messages=len(messages),
         mean_response_min=_mean(_response_times(outcomes.incidents, until=t)),
     )

@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-assist-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 114,
+    "ambulance_utilisation": 0.8852222222222222,
+    "black_victims": 4,
+    "conflicts": 5,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 0,
+      "FLOAT_STAFF": 2,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 0,
+      "UNIT_CONTENTION": 3
+    },
+    "controller_omissions": 0,
+    "deteriorated": 1,
+    "diversions": 0,
+    "doctor_utilisation": 0.23485449735449737,
+    "door_to_doctor_mean_min": 0.23636363636363714,
+    "er_utilisation": 0.3875,
+    "fallbacks": 13,
+    "float_staff_lent": 1,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 13,
+    "messages_by_type": {
+      "ACCEPT": 16,
+      "COMMIT": 5,
+      "COUNTER": 2,
+      "ESCALATE": 3,
+      "INFORM": 34,
+      "PRIORITY_REPORT": 34,
+      "PROPOSE": 18,
+      "REJECT": 1,
+      "REQUEST": 2
+    },
+    "messages_total": 115,
+    "nurse_utilisation": 0.1388888888888889,
+    "patients_total": 35,
+    "red_in_window": 4,
+    "red_in_window_rate": 0.23529411764705882,
+    "red_response_mean_min": 33.725,
+    "red_total": 17,
+    "resolutions": {
+      "ACCEPTED": 15,
+      "ACCEPTED_AFTER_REJECT": 1,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 1,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 3
+    },
+    "responder_utilisation": 0.7017592592592592,
+    "response_time_mean_min": 40.57692307692308,
+    "response_time_p90_min": 87.46000000000001,
+    "served_rate": 0.6285714285714286,
+    "survival_weighted_score": 0.3684210526315789,
+    "unserved_critical": 6,
+    "victims_served": 22
+  },
+  "run_id": "constrained-full-llm-assist-gpt-4.1-mini-s1005-r0",
+  "spec": {
+    "backend": "llm-assist",
+    "condition": "full",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "constrained",
+    "seed": 1005
+  }
+}

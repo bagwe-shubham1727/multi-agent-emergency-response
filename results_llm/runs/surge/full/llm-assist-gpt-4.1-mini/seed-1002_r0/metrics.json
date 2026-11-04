@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-assist-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 143,
+    "ambulance_utilisation": 0.9421296296296297,
+    "black_victims": 1,
+    "conflicts": 13,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 0,
+      "FLOAT_STAFF": 0,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 3,
+      "UNIT_CONTENTION": 10
+    },
+    "controller_omissions": 0,
+    "deteriorated": 8,
+    "diversions": 0,
+    "doctor_utilisation": 0.23553240740740738,
+    "door_to_doctor_mean_min": 0.0,
+    "er_utilisation": 0.38680555555555557,
+    "fallbacks": 18,
+    "float_staff_lent": 0,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 14,
+    "messages_by_type": {
+      "ACCEPT": 23,
+      "COMMIT": 10,
+      "COUNTER": 3,
+      "ESCALATE": 13,
+      "INFORM": 32,
+      "PRIORITY_REPORT": 43,
+      "PROPOSE": 26,
+      "REJECT": 3,
+      "REQUEST": 0
+    },
+    "messages_total": 153,
+    "nurse_utilisation": 0.21502057613168724,
+    "patients_total": 47,
+    "red_in_window": 6,
+    "red_in_window_rate": 0.24,
+    "red_response_mean_min": 39.199999999999996,
+    "red_total": 25,
+    "resolutions": {
+      "ACCEPTED": 20,
+      "ACCEPTED_AFTER_REJECT": 3,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 0,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 10
+    },
+    "responder_utilisation": 0.7754629629629629,
+    "response_time_mean_min": 42.621428571428574,
+    "response_time_p90_min": 97.38000000000004,
+    "served_rate": 0.7021276595744681,
+    "survival_weighted_score": 0.44036697247706424,
+    "unserved_critical": 11,
+    "victims_served": 33
+  },
+  "run_id": "surge-full-llm-assist-gpt-4.1-mini-s1002-r0",
+  "spec": {
+    "backend": "llm-assist",
+    "condition": "full",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "surge",
+    "seed": 1002
+  }
+}

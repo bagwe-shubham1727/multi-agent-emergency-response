@@ -5,6 +5,7 @@ written with ``write_jsonl`` and read back with ``read_log``. Serialisation is
 deterministic: the same records always give byte-identical files.
 """
 
+import os
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -42,11 +43,23 @@ def write_jsonl(records: Iterable[LogRecord], path: Path) -> None:
         records: Records in log order.
         path: Destination file; parent directories are created.
     """
+    write_text_atomic(path, "".join(f"{record.model_dump_json()}\n" for record in records))
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Writes a text file so readers never see it half written.
+
+    The text goes to a sibling temporary file that then replaces ``path`` in
+    one step, so a crash or a parallel run leaves the old file or the new one.
+
+    Args:
+        path: Destination file; parent directories are created.
+        text: Full file content.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        for record in records:
-            handle.write(record.model_dump_json())
-            handle.write("\n")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
 
 
 def read_log(path: Path) -> list[LogRecord]:

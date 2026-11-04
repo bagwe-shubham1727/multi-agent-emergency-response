@@ -54,7 +54,7 @@
       "RA_COMMIT": 0
     },
     "responder_utilisation": 0.7342592592592593,
-    "response_time_mean_min": 49.54,
+    "response_time_mean_min": 48.65,
     "response_time_p90_min": 86.91,
     "served_rate": 0.5714285714285714,
     "survival_weighted_score": 0.29914529914529914,

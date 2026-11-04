@@ -493,3 +493,18 @@ def test_engine_refused_float_grant_is_an_inform_and_unit_moves_on() -> None:
     assert Resolution.COUNTER_DECLINED not in _resolutions(msgs)
     assert port.applied_actions(LendStaff) == []
     assert port.applied_actions(AssignTransport)[0].hospital_id == "H2"
+
+
+def test_each_unit_is_proposed_once_per_round() -> None:
+    # A1 is rejected by H1 and moves on to H2, which A2 is asking in the same round: A1 must wait.
+    world = _all_full_world()
+    second = victim_view("V2", triage="YELLOW", cap="general", unit_id="A2")
+    world = world.model_copy(update={
+        "units": [*world.units, unit_view("A2", x=2.0, status=UnitStatus.AWAITING_DESTINATION,
+                                          incident_id="INC-02", load=("V2",))],
+        "incidents": [*world.incidents, incident_view("INC-02", victims=[second],
+                                                      status=IncidentStatus.CLEARED, x=2.0)],
+    })
+    _, sink, _ = _run(world, NegotiationConfig(False, False, False, False, max_rounds=1))
+    proposals = [m.proposed_action.unit_id for m in messages(sink) if m.type is MessageType.PROPOSE]
+    assert sorted(proposals) == ["A1", "A2"]

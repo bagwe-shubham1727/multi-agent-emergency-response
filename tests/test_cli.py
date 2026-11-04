@@ -227,3 +227,24 @@ class _NullSink:
 
     def emit(self, record: object) -> None:
         """Discards the record."""
+
+
+def test_offline_grid_rejects_repeats(fake_run: FakeRunSimulation, tmp_path: Path) -> None:
+    argv = ["grid", "--scenarios", "normal", "--seeds", "1", "--repeats", "2", "--out", str(tmp_path)]
+    assert cli.main(argv) == cli.EXIT_ERROR and fake_run.calls == []
+
+
+def test_llm_run_is_not_overwritten_without_flag(fake_run: FakeRunSimulation, tmp_path: Path) -> None:
+    argv = ["run", "--scenario", "normal", "--condition", "full", "--seed", "1",
+            "--backend", "llm", "--model", "m", "--out", str(tmp_path)]
+    assert cli.main(argv) == cli.EXIT_OK
+    assert cli.main(argv) == cli.EXIT_ERROR and len(fake_run.calls) == 1
+    assert cli.main([*argv, "--overwrite"]) == cli.EXIT_OK and len(fake_run.calls) == 2
+
+
+def test_grid_report_keeps_earlier_runs(fake_run: FakeRunSimulation, tmp_path: Path) -> None:
+    base = ["grid", "--scenarios", "normal", "--seeds", "1", "--out", str(tmp_path)]
+    assert cli.main([*base, "--conditions", "b0", "full"]) == cli.EXIT_OK
+    assert cli.main([*base, "--conditions", "b1"]) == cli.EXIT_OK
+    summary = (tmp_path / report.SUMMARY_CSV).read_text()
+    assert all(f",{c}," in summary for c in ("b0", "b1", "full"))

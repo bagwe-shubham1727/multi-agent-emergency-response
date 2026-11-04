@@ -50,6 +50,7 @@ class _Round:
     diverted: set[str] = field(default_factory=set)
     seats_added: defaultdict[str, int] = field(default_factory=lambda: defaultdict(int))
     als_added: defaultdict[str, int] = field(default_factory=lambda: defaultdict(int))
+    bls_seats_added: defaultdict[str, int] = field(default_factory=lambda: defaultdict(int))
     ambulances_added: defaultdict[str, int] = field(default_factory=lambda: defaultdict(int))
 
     def order(self, unit_id: str, incident_id: str, why: str) -> None:
@@ -64,6 +65,8 @@ class _Round:
             self.ambulances_added[incident_id] += 1
             if unit.unit_type == AmbulanceType.ALS.value:
                 self.als_added[incident_id] += 1
+            else:
+                self.bls_seats_added[incident_id] += unit.seats
 
     def free(self, ranks: Iterable[UnitRank]) -> list[UnitRank]:
         """Keeps the ranked units that are still free in this round."""
@@ -153,8 +156,13 @@ def transport_plans(inp: DispatchInput) -> list[TransportPlan]:
 
 
 def _pre_triage_capped(need: IncidentNeed, rnd: _Round, params: PolicyParams) -> bool:
-    """Tells whether an untriaged incident already has the shared ambulance cap."""
-    sent = need.ambulances_assigned + rnd.ambulances_added[need.incident_id]
+    """Tells whether an untriaged incident already has the shared ambulance cap.
+
+    A contested ALS may still be assigned to the incident by arbitration, so
+    one slot stays reserved for it.
+    """
+    reserved = 1 if need.incident_id in rnd.contested else 0
+    sent = need.ambulances_assigned + rnd.ambulances_added[need.incident_id] + reserved
     return not need.triaged and sent >= params.max_ambulances_pre_triage
 
 
@@ -268,6 +276,11 @@ def _seat_pass(
             short = need.est_patients_remaining - need.seats_en_route - rnd.seats_added[iid]
             if short <= 0 or _pre_triage_capped(need, rnd, params):
                 break
+            # A BLS cannot carry RED: after triage, BLS seats only cover the non-RED patients.
+            is_bls = rank.unit_type == AmbulanceType.BLS.value
+            non_red = need.est_patients_remaining - need.red_waiting
+            if is_bls and need.triaged and rnd.bls_seats_added[iid] >= non_red:
+                continue
             why = f"{rank.unit_type} for {short} unserved seat(s), ETA {rank.eta_min} min"
             rnd.order(rank.unit_id, iid, why)
 

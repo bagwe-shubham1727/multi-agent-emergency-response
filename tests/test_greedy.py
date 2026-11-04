@@ -189,3 +189,13 @@ def test_b0_cues_never_reserves_diverts_or_lends() -> None:
     assert not port.applied_actions(DivertUnit) and not port.applied_actions(LendStaff)
     transports = port.applied_actions(AssignTransport)
     assert transports and all(not a.reserve_beds for a in transports)
+
+
+def test_mixed_scene_gets_one_bls_per_non_red_seat_need() -> None:
+    victims = [victim_view(f"V{i}", triage="RED", status=VictimStatus.WAITING) for i in (1, 2, 3)]
+    victims.append(victim_view("V4", triage="GREEN", status=VictimStatus.WAITING))
+    view = public_view(
+        incidents=[incident_view(x=0.0, victims=victims)],
+        units=[unit_view("B1", unit_type="BLS", x=1.0), unit_view("B2", unit_type="BLS", x=2.0)],
+    )
+    assert _dispatches(_run(view)) == [("B1", "INC-01")]  # B2 could carry no RED, so it stays free

@@ -42,9 +42,6 @@ from emergency_sim.engine.state import (
     WorldState,
 )
 
-GREEN_DEADLINE_MIN: Final = 480.0
-"""Care deadline of a GREEN victim, in minutes after the report."""
-
 _IN_TRANSPORT: Final = frozenset({VictimStatus.LOADED, VictimStatus.TRANSPORTING})
 
 _UNIT_STATUS_FOR_VICTIM: Final = MappingProxyType(
@@ -240,14 +237,12 @@ def victim_deadline(victim: VictimState, params: SimParams) -> float | None:
 
     Returns:
         None for BLACK; ``deteriorated_at + 30`` for deteriorated victims;
-        ``t_report + 480`` for GREEN; ``t_report + golden window`` otherwise.
+        ``t_report + golden window`` otherwise (the generator gives GREEN 480).
     """
     if victim.triage is Triage.BLACK:
         return None
     if victim.deteriorated_at is not None:
         return round(victim.deteriorated_at + params.deteriorated_red_window_min, 1)
-    if victim.triage is Triage.GREEN:
-        return round(victim.t_report + GREEN_DEADLINE_MIN, 1)
     return round(victim.t_report + victim.spec.golden_window_min, 1)
 
 

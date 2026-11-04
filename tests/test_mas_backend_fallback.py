@@ -68,6 +68,7 @@ def test_max_turns_falls_back(payload: HospitalInput) -> None:
     looping = [[function_call("capacity_check", {"proposal_id": "P-0001"}, call_id=f"c{i}")] for i in range(3)]
     decision = scripted_backend(ScriptedModel(looping), max_turns=2).decide(AGENT, payload)
     assert decision.source == "policy_fallback" and "MaxTurnsExceeded" in (decision.error or "")
+    assert decision.usage is not None and decision.usage.requests == 2  # the spent requests still count
 
 
 def test_valid_json_is_used_as_model_output(payload: HospitalInput) -> None:

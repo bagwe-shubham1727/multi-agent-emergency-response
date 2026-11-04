@@ -32,7 +32,7 @@ from emergency_sim.domain.params import SimParams
 from emergency_sim.domain.ports import Controller, DecisionBackend, EventSink
 from emergency_sim.domain.scenario import Scenario
 from emergency_sim.evaluation.metrics import compute_metrics
-from emergency_sim.eventlog import MemoryEventSink, write_jsonl
+from emergency_sim.eventlog import MemoryEventSink, write_jsonl, write_text_atomic
 from emergency_sim.scenarios import scenario_for
 
 if TYPE_CHECKING:
@@ -40,8 +40,10 @@ if TYPE_CHECKING:
 
 LOGGER: Final = logging.getLogger(__name__)
 
-BackendKind = Literal["offline", "llm"]
-BACKEND_KINDS: Final = ("offline", "llm")
+BackendKind = Literal["offline", "llm", "llm-assist"]
+BACKEND_KINDS: Final = ("offline", "llm", "llm-assist")
+LLM_KINDS: Final = ("llm", "llm-assist")
+"""LLM backends; ``llm-assist`` adds dispatch hints (contention candidates, responder plan)."""
 METRICS_FILE: Final = "metrics.json"
 EVENTS_FILE: Final = "events.jsonl"
 RUNS_DIR: Final = "runs"
@@ -100,7 +102,7 @@ def resolve_spec(spec: RunSpec) -> RunSpec:
         The same spec, with ``model`` set to ``mas.backend.DEFAULT_LLM_MODEL``
         when it is an LLM spec without a model.
     """
-    if spec.backend != "llm" or spec.model is not None:
+    if spec.backend not in LLM_KINDS or spec.model is not None:
         return spec
     from emergency_sim.mas.backend import DEFAULT_LLM_MODEL
 
@@ -119,7 +121,7 @@ def backend_label(spec: RunSpec) -> str:
     """
     if spec.backend == "offline":
         return "offline"
-    return f"llm-{spec.model}" if spec.model else "llm"
+    return f"{spec.backend}-{spec.model}" if spec.model else spec.backend
 
 
 def run_id(spec: RunSpec, label: str) -> str:
@@ -207,11 +209,13 @@ def make_backend(spec: RunSpec, scenario: Scenario, params: PolicyParams) -> Dec
         from emergency_sim.mas.backend import make_offline_backend
 
         return make_offline_backend(scenario.hospitals, params)
-    if spec.backend == "llm":
+    if spec.backend in LLM_KINDS:
         from emergency_sim.mas.backend import make_llm_backend
 
         model = resolve_spec(spec).model
-        return make_llm_backend(scenario.hospitals, params, model=model)
+        return make_llm_backend(
+            scenario.hospitals, params, model=model, dispatch_hints=spec.backend == "llm-assist"
+        )
     raise ValueError(f"unknown backend kind {spec.backend!r}")
 
 
@@ -221,7 +225,7 @@ def _negotiation_dict(condition: Condition) -> dict[str, int | bool] | None:
         return None
     from emergency_sim.control.conditions import NEGOTIATION
 
-    return dict(dataclasses.asdict(NEGOTIATION[condition]))
+    return NEGOTIATION[condition].as_log_dict()
 
 
 def _start_record(spec: RunSpec, label: str, scenario: Scenario, sim_params: SimParams) -> RunStartRecord:
@@ -278,10 +282,8 @@ def write_result(result: RunResult, directory: Path, label: str) -> Path:
     Returns:
         Path of the written file.
     """
-    directory.mkdir(parents=True, exist_ok=True)
     path = directory / METRICS_FILE
-    text = json.dumps(result_payload(result, label), indent=2, sort_keys=True)
-    path.write_text(text + "\n", encoding="utf-8")
+    write_text_atomic(path, json.dumps(result_payload(result, label), indent=2, sort_keys=True) + "\n")
     return path
 
 

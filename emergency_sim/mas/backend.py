@@ -46,7 +46,7 @@ DEFAULT_LLM_MODEL: Final = os.environ.get(LLM_MODEL_ENV, FALLBACK_LLM_MODEL)
 API_KEY_ENV: Final = "OPENAI_API_KEY"
 OFFLINE_LABEL: Final = "offline"
 OFFLINE_MAX_TURNS: Final = 4
-LLM_MAX_TURNS: Final = 6
+LLM_MAX_TURNS: Final = 10  # was 6; the dispatch agent calls several tools per decision
 LLM_REQUEST_TIMEOUT_S: Final = 60.0
 """Per-request timeout for the LLM backend; a timeout falls back to the policy."""
 MAX_ERROR_CHARS: Final = 300
@@ -276,12 +276,14 @@ class SdkBackend:
         LOGGER.warning(
             "agent %s failed on backend %s, using policy fallback: %s", spec.name, self._label, summary
         )
+        # A failed SDK run (e.g. MaxTurnsExceeded) still spent tokens; keep them in the cost.
+        run_data = getattr(error, "run_data", None)
         return AgentDecision(
             output=spec.policy(payload, self._params),
             source="policy_fallback",
             error=summary,
             tool_calls=(),
-            usage=None,
+            usage=token_usage(run_data.context_wrapper) if run_data is not None else None,
             latency_ms=_elapsed_ms(start),
         )
 
@@ -325,6 +327,7 @@ def make_llm_backend(
     model: str | None = None,
     trace: bool = False,
     temperature: float | None = None,
+    dispatch_hints: bool = False,
 ) -> SdkBackend:
     """Builds the LLM backend (OpenAI via the Agents SDK) with policy fallback.
 
@@ -336,6 +339,8 @@ def make_llm_backend(
         model: Model name; defaults to ``EMS_LLM_MODEL`` or ``gpt-4.1-mini``.
         trace: Export SDK traces to OpenAI.
         temperature: Sampling temperature; None keeps the provider default.
+        dispatch_hints: Give the Dispatch agent the ``dispatch_hints`` tool
+            (``llm-assist`` backend, labelled ``"llm-assist-<model>"``).
 
     Returns:
         The backend, labelled ``"llm-<model>"``.
@@ -346,11 +351,11 @@ def make_llm_backend(
     if not os.environ.get(API_KEY_ENV):
         raise BackendUnavailableError(f"{API_KEY_ENV} is not set; the LLM backend needs an OpenAI API key")
     model_name = model or default_llm_model()
-    specs = agent_specs(hospitals, params)
+    specs = agent_specs(hospitals, params, dispatch_hints=dispatch_hints)
     settings = ModelSettings(temperature=temperature, timeout=LLM_REQUEST_TIMEOUT_S)
     agents = build_agents(specs, lambda _spec: model_name, settings)
     return SdkBackend(
-        f"llm-{model_name}",
+        f"llm-assist-{model_name}" if dispatch_hints else f"llm-{model_name}",
         specs,
         agents,
         params,

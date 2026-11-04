@@ -2,10 +2,12 @@
 
 CSYE7380 Theory & Prac App AI Gen Model · Prof. Subrata Das · Shubham Bagwe · due 4 Nov 2026, 18:00
 
-Status (26 Oct 2026): phase 2 complete, code review fixes applied. Engine, agents, negotiation,
-evaluation and dashboard are implemented; 788 tests pass; the held-out evaluation (441 runs) is
-in `results/`. It replaces the first evaluation (378 runs), which a code review showed was
-confounded by caller reports that revealed hidden triage (see "Honest notes").
+Status (3 Nov 2026): complete. Engine, agents, negotiation, evaluation and dashboard are
+implemented; 830 tests pass. The offline held-out evaluation (441 runs, rule-based agents inside
+the SDK) is in `results/`. The same agents were then run with a real LLM (`gpt-4.1-mini`, 40
+held-out runs) in `results_llm/`. The offline evaluation replaces a first one (378 runs) that a
+code review showed was confounded by caller reports that revealed hidden triage (see "Honest
+notes").
 
 ## Overview
 
@@ -22,11 +24,17 @@ A Streamlit dashboard replays every run from its JSONL event log.
 
 ## Quickstart
 
-The virtual environment already exists at `.venv` (Python 3.14.5, pins in `requirements.txt`).
+Requires Python 3.14 or newer (`requires-python = ">=3.14"`). The submission zip does not include
+the virtual environment; create it first (pins in `requirements.txt`):
+
+```bash
+python3.14 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
 Run every command from the project root.
 
 ```bash
-# Tests (788 tests, about 40 s; hermetic, no network, no API key)
+# Tests (830 tests, about 40 s; hermetic, no network, no API key)
 .venv/bin/python -m pytest -q
 .venv/bin/python -m pytest -q -m "not slow"     # skip the 21-seed grid test
 
@@ -46,16 +54,17 @@ env -u OPENAI_API_KEY .venv/bin/python -m emergency_sim.cli grid \
 # Rebuild summary.csv, paired.csv and summary.md from the metrics.json files
 .venv/bin/python -m emergency_sim.cli report --results results
 
-# Dashboard (replays logs; never calls a model)
-RESULTS_DIR=results .venv/bin/streamlit run dashboard/app.py
+# Dashboard (replays logs; never calls a model). Loads results/ and results_llm/ by default;
+# RESULTS_DIR=results (or any comma-separated list of folders) narrows it.
+.venv/bin/streamlit run dashboard/app.py
 ```
 
 CLI reference (`python -m emergency_sim.cli`):
 
 | Command | Main options | Defaults |
 |---|---|---|
-| `run` | `--scenario {normal,surge,constrained}` `--condition {b0,b0-cues,b1,full,full-no-float,full-no-diversion,full-no-escalation}` `--seed` `--backend {offline,llm}` `--model` `--repeat` `--out` | seed 7380, backend offline, repeat 0, out `results` |
-| `grid` | `--scenarios` `--conditions` `--seeds` (ranges allowed, e.g. `7380 1001-1020`) `--backend` `--model` `--repeats` `--keep-logs-for` `--out` | all scenarios; b0 b1 full; seeds 7380 1001-1020; 1 repeat; logs kept for 7380 |
+| `run` | `--scenario {normal,surge,constrained}` `--condition {b0,b0-cues,b1,full,full-no-float,full-no-diversion,full-no-escalation}` `--seed` `--backend {offline,llm,llm-assist}` `--model` `--repeat` `--out` `--overwrite` | seed 7380, backend offline, repeat 0, out `results`; an existing LLM run is kept unless `--overwrite` |
+| `grid` | `--scenarios` `--conditions` `--seeds` (ranges allowed, e.g. `7380 1001-1020`) `--backend` `--model` `--repeats` `--keep-logs-for` `--out` `--overwrite` | all scenarios; b0 b0-cues b1 full; seeds 7380 1001-1020; 1 repeat (more only with an LLM backend); logs kept for 7380; the report covers every run under `--out` |
 | `report` | `--results` | `results` |
 
 The global flag `-v` / `--verbose`, placed before the command (`python -m emergency_sim.cli -v run ...`),
@@ -66,21 +75,35 @@ environment elsewhere: `python3.14 -m venv .venv && .venv/bin/pip install -r req
 ## Running with a real LLM
 
 The LLM backend uses the same agents, tools, instructions, input payloads and output schemas as the
-offline backend. Only the model changes.
+offline backend. Only the model changes. Results of the real runs are in "LLM backend results".
+
+Two LLM backends exist:
+
+| Backend | Label | Dispatch agent tools |
+|---|---|---|
+| `llm` | `llm-<model>` | `dispatch_worksheet` (per-incident needs in serving order), `rank_units_for_incident`, `rank_responders_for_incident`, `rank_hospitals_for_unit` |
+| `llm-assist` | `llm-assist-<model>` | the same, plus `dispatch_hints`: ALS contention candidates and a responder-team plan from the shared dispatch rules |
+
+All other agents are identical in both. Every tool is read-only: the LLM makes each decision, and
+the engine validates it.
 
 ```bash
-export OPENAI_API_KEY=sk-...
-export EMS_LLM_MODEL=gpt-4.1-mini          # optional; this is the default
-.venv/bin/python -m emergency_sim.cli run --scenario surge --condition full --backend llm --model gpt-4.1-mini
-.venv/bin/python -m emergency_sim.cli grid --scenarios surge constrained --conditions b1 full \
-    --seeds 7380 1001-1004 --backend llm --model gpt-4.1-mini --repeats 3 --out results_llm
+export OPENAI_API_KEY="$(cat ~/.openai_key)"   # keep the key outside the project folder
+export EMS_LLM_MODEL=gpt-4.1-mini              # optional; this is the default
+.venv/bin/python -m emergency_sim.cli run --scenario surge --condition full --seed 1001 \
+    --backend llm --model gpt-4.1-mini --out results_llm
+# The held-out LLM runs exactly as made (20 per backend; run them in parallel to save time)
+for s in 1001 1002 1003 1004 1005; do for sc in surge constrained; do for c in b1 full; do
+  .venv/bin/python -m emergency_sim.cli run --scenario $sc --condition $c --seed $s \
+      --backend llm --model gpt-4.1-mini --out results_llm      # or --backend llm-assist
+done; done; done
 ```
 
 - Without `OPENAI_API_KEY` the LLM backend raises `BackendUnavailableError`.
-- LLM output is not seeded, so use `--repeats 3` (or more) and report mean ± std.
-- Expect about 100 to 250 model calls per run. The offline runs on the eval seeds made 55 to 178
-  agent calls per run (means: 75.4 to 76.5 in normal, 117.5 to 127.5 in surge and constrained).
-  An LLM agent may use more than one model request per call (tool round trip; at most 6 turns).
+- LLM output is not seeded: rerunning gives different numbers. Use several seeds or `--repeats`.
+- Expect about 100 to 150 agent calls and 5 to 7 minutes per surge or constrained run, about
+  $0.30 per run with `gpt-4.1-mini`. An agent call may use several model requests (tool round
+  trips; at most 10 turns).
 - Each model request has a 60 s timeout; a timeout falls back to the policy.
 - A failed or invalid model reply (bad JSON, API error, schema error) falls back to the rule-based
   policy for that call. Semantically illegal decisions (for example a busy unit) are replaced per
@@ -158,7 +181,7 @@ Design rules that follow from this:
 | Agent | Role | Objective | Read-only tools | Output type |
 |---|---|---|---|---|
 | `incident_assessment` | Incident Assessment | Sickest incidents seen first: urgency 0–100, suspected RED / cardiac arrest, patients, capabilities, ALS units, deadline | `incident_type_profile`, `nominal_deadline` | `AssessmentOutput` |
-| `dispatch` | Dispatch | Send help now, minimise time to care: unit orders, diversion requests, contention flags, hospital rankings for loaded units | `rank_units_for_incident`, `rank_hospitals_for_unit` | `DispatchOutput` |
+| `dispatch` | Dispatch | Send help now, minimise time to care: unit orders, diversion requests, contention flags, hospital rankings for loaded units | `dispatch_worksheet`, `rank_units_for_incident`, `rank_responders_for_incident`, `rank_hospitals_for_unit` (plus `dispatch_hints` on `llm-assist`) | `DispatchOutput` |
 | `hospital_H1`, `hospital_H2`, `hospital_H3` | Hospital Coordination (one per hospital) | Protect `critical_reserve` beds for RED; accept only patients it can treat on arrival | `capacity_check` | `HospitalOutput` |
 | `resource_allocation` | Resource Allocation | Maximise the survival-weighted outcome across contested resources (units, float staff, reserve beds, destinations) | `score_case_options` | `AllocationOutput` |
 
@@ -244,16 +267,37 @@ The conditions decompose the gain of Full over B0 into three steps on identical 
 
 ## Dashboard
 
-`dashboard/app.py` replays any run in `results/runs/` minute by minute (time slider, optional
-autoplay, optional side-by-side comparison of two conditions on the same world).
+`dashboard/app.py` replays any run in `results/runs/` (rule-based agents) and `results_llm/runs/`
+(LLM agents) minute by minute; the sidebar's "Data source" lists the folders. The sidebar picks the
+run (scenario, who decides, seed, condition, optional comparison, which defaults to the verdict's
+baseline). From the top, the page shows:
+
+- **What coordination changed**: a grid of Full against every baseline with paired runs (rows: B0-cues,
+  the same information without agents; plain B0; B1, agents without negotiation) on survival score,
+  RED treated in time, response time and RED never treated (columns, each saying whether higher or
+  lower is better), paired by seed, with one sentence per baseline above it. Each cell shows the
+  verdict in words, the mean difference, both means, how many seeds were better or worse and the
+  sign-test p; "clearly" is used only when p < 0.05, "tended to" when p < 0.2, and LLM runs (5 seeds,
+  B1 only) are flagged as directions only. A folded glossary explains the conditions and measures.
+- **Replay**: one row with Play / Pause (key P; it moves the minute slider itself and stops at the
+  end), the speed, previous / next decision buttons that name the target minute (keys J / K) and the
+  minute slider, then a situation bar (patients waiting by triage tag, with RED past deadline counted
+  among those still on scene; free ambulances and ER beds, whose number turns dark red with "none free"
+  when they run out) above five tabs. With one condition shown, this band (about 190 px at 1440 × 900)
+  stays at the top while the tabs scroll; only the open tab is drawn. The page opens on Surge at the
+  run's busiest minute.
+
+The active tab, minute and sidebar choices are kept in the URL (`?tab=Outcomes&t=79`), so a view can
+be linked.
+Theme and typeface (Public Sans) are set in `.streamlit/config.toml`.
 
 | Tab | Shows |
 |---|---|
-| Map & incidents | Schematic 20 × 20 km city: hospitals coloured by bed use, stations, incidents by worst known triage and size, ALS/BLS/responder units with lines to their destination |
+| Map | Schematic 20 × 20 km city: hospitals coloured by bed use, stations, incidents by worst known triage and size, ALS/BLS/responder units with lines to their destination; incident, unit and recent-event tables |
 | Resources | Ambulance status timeline, ER occupancy (occupied / reserved / free / queue) per hospital, doctor and nurse load vs capacity, lent float staff, resource time series |
-| Agent activity | Status card per agent: calls, last triggers, last decision with rationale, tool calls, fallbacks, pending items; recent messages; step-through view of a decision point |
-| Negotiation history | One row per thread: contested resource, PROPOSE / ACCEPT / REJECT / COUNTER / ESCALATE / COMMIT sequence and resolution; resolution breakdown chart |
-| KPIs | KPI cards at time t and at the end; conditions side by side; cross-seed comparison from `results/summary.csv` |
+| Agents | Status card per agent: calls, last triggers, last decision with rationale, tool calls, fallbacks, pending items; recent messages; step-through view of a decision point |
+| Negotiations | One row per thread: contested resource, PROPOSE / ACCEPT / REJECT / COUNTER / ESCALATE / COMMIT sequence and resolution; resolution breakdown chart |
+| Outcomes | KPI cards at time t and at the end; conditions side by side (ablations behind a toggle); cross-seed comparison from the run's folder's `summary.csv` |
 
 Event logs are kept for seed 7380 (21 runs, 2.6 to 3.9 MB each); all 441 runs keep `metrics.json`.
 
@@ -268,16 +312,16 @@ std (ddof = 1) over 21 runs. Copied from `results/summary.md`.
 |---|---|---:|---:|---:|---:|
 | normal | B0 | 0.894 ± 0.125 | 0.471 ± 0.203 | 0.685 ± 0.130 | 17.0 ± 7.0 |
 | normal | B0-cues | 0.865 ± 0.157 | 0.486 ± 0.206 | 0.671 ± 0.158 | 16.8 ± 5.6 |
-| normal | B1 | 0.894 ± 0.128 | 0.505 ± 0.215 | 0.694 ± 0.158 | 16.2 ± 4.6 |
+| normal | B1 | 0.894 ± 0.128 | 0.505 ± 0.215 | 0.694 ± 0.158 | 16.1 ± 4.5 |
 | normal | Full | 0.905 ± 0.118 | 0.565 ± 0.185 | 0.727 ± 0.148 | 15.1 ± 3.8 |
-| surge | B0 | 0.852 ± 0.124 | 0.319 ± 0.161 | 0.585 ± 0.143 | 32.3 ± 12.5 |
+| surge | B0 | 0.852 ± 0.124 | 0.319 ± 0.161 | 0.585 ± 0.143 | 32.1 ± 12.4 |
 | surge | B0-cues | 0.783 ± 0.171 | 0.312 ± 0.157 | 0.535 ± 0.175 | 30.5 ± 11.9 |
 | surge | B1 | 0.807 ± 0.151 | 0.350 ± 0.205 | 0.571 ± 0.179 | 27.8 ± 9.1 |
 | surge | Full | 0.796 ± 0.168 | 0.357 ± 0.189 | 0.571 ± 0.177 | 25.6 ± 7.4 |
 | constrained | B0 | 0.772 ± 0.132 | 0.271 ± 0.114 | 0.506 ± 0.134 | 38.9 ± 11.6 |
 | constrained | B0-cues | 0.714 ± 0.155 | 0.260 ± 0.141 | 0.459 ± 0.155 | 34.0 ± 10.0 |
 | constrained | B1 | 0.734 ± 0.160 | 0.306 ± 0.166 | 0.502 ± 0.164 | 33.5 ± 8.7 |
-| constrained | Full | 0.739 ± 0.175 | 0.344 ± 0.170 | 0.524 ± 0.173 | 30.2 ± 7.6 |
+| constrained | Full | 0.740 ± 0.174 | 0.347 ± 0.169 | 0.526 ± 0.172 | 30.2 ± 7.6 |
 
 Key paired comparisons (same scenario and seed, n = 21; W/T/L = runs where the first condition is
 better / equal / worse; exact two-sided sign test, ties excluded):
@@ -289,24 +333,66 @@ better / equal / worse; exact two-sided sign test, ties excluded):
 | constrained | B0-cues vs B0 | Served rate | -0.058 | 3/5/13 | 0.0213 |
 | constrained | B0-cues vs B0 | Survival score | -0.046 | 5/4/12 | 0.1435 |
 | constrained | B1 vs B0-cues | Door-to-doctor (min) | -1.846 | 16/1/4 | 0.0118 |
-| constrained | Full vs B1 | Response (min) | -3.363 | 18/0/3 | 0.0015 |
+| constrained | Full vs B1 | Response (min) | -3.347 | 18/0/3 | 0.0015 |
 | surge | Full vs B0-cues | Survival score | +0.036 | 15/2/4 | 0.0192 |
-| constrained | Full vs B0-cues | Survival score | +0.065 | 17/1/3 | 0.0026 |
-| constrained | Full vs B0-cues | RED in window (rate) | +0.084 | 15/3/3 | 0.0075 |
+| constrained | Full vs B0-cues | Survival score | +0.066 | 17/1/3 | 0.0026 |
+| constrained | Full vs B0-cues | RED in window (rate) | +0.087 | 15/3/3 | 0.0075 |
 | normal | Full vs B0 | RED in window (rate) | +0.095 | 11/7/3 | 0.0574 |
 | surge | Full vs B0 | RED in window (rate) | +0.039 | 10/6/5 | 0.3018 |
 | surge | Full vs B0 | Served rate | -0.056 | 5/6/10 | 0.3018 |
-| surge | Full vs B0 | Response (min) | -6.727 | 15/0/6 | 0.0784 |
-| constrained | Full vs B0 | RED in window (rate) | +0.073 | 13/1/7 | 0.2632 |
-| constrained | Full vs B0 | Served rate | -0.034 | 7/5/9 | 0.8036 |
-| constrained | Full vs B0 | Response (min) | -8.703 | 18/0/3 | 0.0015 |
+| surge | Full vs B0 | Response (min) | -6.540 | 15/0/6 | 0.0784 |
+| constrained | Full vs B0 | RED in window (rate) | +0.076 | 13/1/7 | 0.2632 |
+| constrained | Full vs B0 | Served rate | -0.033 | 8/4/9 | 1.0000 |
+| constrained | Full vs B0 | Response (min) | -8.694 | 18/0/3 | 0.0015 |
 
 All metrics for all conditions are in `results/summary.csv` and `results/paired.csv` (pairs:
 Full–B0, Full–B0-cues, Full–B1, B1–B0-cues, B0-cues–B0, B1–B0). The method, all paired
 comparisons, the ablations and the discussion are in [`docs/evaluation.md`](docs/evaluation.md).
 
+## LLM backend results
+
+The same six agents, deciding with a real model (`gpt-4.1-mini` through the OpenAI Agents SDK),
+on held-out seeds 1001–1005: surge and constrained × B1 and Full × 2 LLM backends = 40 runs, one
+run each, paired with the offline runs on the same worlds. `llm-assist` adds one read-only
+Dispatch tool with contention and responder-team hints (see "Running with a real LLM"). Means
+over 5 runs; all pairs in `results_llm/llm_vs_offline.md`, method and discussion in
+`docs/evaluation.md`, section 9.
+
+| Scenario | Condition | Backend | Served | RED in window | Survival score | Response (min) |
+|---|---|---|---:|---:|---:|---:|
+| surge | B0 | offline | 0.857 | 0.301 | 0.560 | 33.5 |
+| surge | Full | offline (rule-based) | 0.762 | 0.372 | 0.541 | 29.1 |
+| surge | B1 | `llm-assist` | 0.736 | 0.289 | 0.484 | 30.6 |
+| surge | Full | `llm` | 0.757 | 0.353 | 0.517 | 27.5 |
+| surge | Full | `llm-assist` | 0.773 | 0.364 | 0.546 | 30.6 |
+| constrained | B0 | offline | 0.787 | 0.270 | 0.512 | 41.6 |
+| constrained | Full | offline (rule-based) | 0.732 | 0.361 | 0.523 | 32.8 |
+| constrained | Full | `llm` | 0.600 | 0.308 | 0.428 | 34.0 |
+| constrained | Full | `llm-assist` | 0.633 | 0.274 | 0.428 | 30.4 |
+
+- **The agents really run on an LLM.** 4,701 agent calls; 99.6% decided by the model, 17 fell back
+  to the policy (10-turn limit). About $12 for all 40 runs; 4 to 7 minutes per run.
+- **Surge: LLM agents match the rule-based agents.** Survival score -0.024 (`llm`) and +0.005
+  (`llm-assist`) against the rule-based Full.
+- **Surge: negotiation tends to help the `llm-assist` agents only.** `llm-assist` Full vs B1:
+  survival +0.062 (4/0/1) and RED in window +0.075 (4/1/0, sign test p = 0.125). Not significant.
+  For plain `llm` the surge gain is +0.012 (2/0/3); in constrained, negotiation does not help
+  either backend (-0.004 `llm`, -0.039 `llm-assist`).
+- **No LLM condition beats plain B0 on survival.** On these 5 seeds B0 scores 0.560 (surge) and
+  0.512 (constrained); the LLM Full runs score 0.517 / 0.546 and 0.428 / 0.428.
+- **Constrained: LLM agents are worse.** Survival -0.095 (`llm`) and -0.096 (`llm-assist`) against
+  the rule-based Full, lower on 3 to 4 of 5 seeds, and negotiation does not help them there.
+- **LLM runs are noisy.** Re-running 5 runs on the same worlds moved single-run survival by up to
+  0.21 (surge B1, seed 1003: 0.639 → 0.852), more than any LLM effect above. With 5 seeds and one
+  run each, nothing here is significant at 0.05. Read these as directions, not effects.
+
 ## Honest notes
 
+- **Whole-repository audit (3 Nov 2026).** 20 issues were fixed (agent-output validation,
+  BLS seats at mixed scenes, one proposal per unit per round, atomic writes, report direction of
+  `incidents_reached`, and others; `docs/evaluation.md`, section 6.4). All 441 offline runs and
+  the 5 affected LLM runs were re-run, and every number in this README was regenerated; offline
+  numbers moved in the third decimal.
 - **The first evaluation was confounded and is superseded.** A code review found that caller
   wording was a deterministic function of hidden truth: the severe phrase appeared exactly when
   the worst triage was RED. The Incident Assessment agent's keyword cues therefore recovered RED
@@ -321,29 +407,36 @@ comparisons, the ablations and the discussion are in [`docs/evaluation.md`](docs
   surge served -0.069 (1/9/11, p = 0.0063), constrained served -0.058 (p = 0.0213). It reaches
   scenes faster (constrained -4.848 min, p = 0.0414) but serves fewer patients.
 - **Coordination and negotiation help on the same information, more under pressure.** Full vs
-  B0-cues: constrained survival +0.065 (17/1/3, p = 0.0026), constrained RED in window +0.084
+  B0-cues: constrained survival +0.066 (17/1/3, p = 0.0026), constrained RED in window +0.087
   (15/3/3, p = 0.0075), surge survival +0.036 (15/2/4, p = 0.0192); normal is not significant.
 - **Against plain B0, Full is faster but not clearly better on outcomes.** Response time falls in
-  constrained by 8.7 min (-8.703, 18/0/3, p = 0.0015). RED-in-window gains are +0.039 to +0.095
-  and not significant. Served rate is slightly lower in surge (-0.056) and constrained (-0.034),
-  also not significant.
+  constrained by 8.7 min (-8.694, 18/0/3, p = 0.0015). RED-in-window gains are +0.039 to +0.095
+  and not significant. Served rate is slightly lower in surge (-0.056) and constrained (-0.033),
+  also not significant. Survival score is -0.013 in surge (9/2/10, p = 1.0) and +0.020 in
+  constrained (14/0/7, p = 0.19). More RED patients are never treated: +1.05 per run in surge
+  (p = 0.39) and +0.76 in constrained (p = 0.42), not significant. So against plain B0 the clear
+  gain is speed, not outcomes; the outcome gains hold against B0-cues, the greedy baseline with the
+  same caller-report information.
 - **Why plain B0 is a strong baseline.** Urgency-first dispatch serves suspected-RED scenes first,
   so older YELLOW-only scenes wait and their patients deteriorate to RED. B0's FCFS order bounds
   every scene's wait. Deteriorated victims, B0-cues vs B0: +0.905 per run in surge (p = 0.0654) and
-  +0.762 in constrained (p = 0.0574); Full vs B0: +0.714 (p = 0.0391) and +0.905 (p = 0.0490). This
+  +0.762 in constrained (p = 0.0574); Full vs B0: +0.714 (p = 0.0391) and +0.952 (p = 0.0490). This
   is the open design issue from the dev-seed diagnosis. One fix (D1, expected-loss ordering) was
   tried on dev seeds and rejected by the pre-registered rule.
 - **Ablations.** Float staff is the one mechanism with a clear effect: constrained Full vs
-  full-no-float survival +0.026 (13/8/0, p = 0.0002), served +0.020 (p = 0.0117). Diversion and
+  full-no-float survival +0.027 (13/8/0, p = 0.0002), served +0.021 (p = 0.0117). Diversion and
   escalation have no significant outcome effect. In normal, Full and full-no-float give identical
   outcome metrics in all 21 runs.
 - **`full-no-escalation` now means no escalation at all.** `allow_escalation` governs every
   escalation, including `RESERVE_RELEASE` counters, so this condition has no ESCALATE messages.
   Hospitals still COUNTER with float-staff conditions (staff `REQUEST`s).
-- **Rule-based agents, not an LLM.** The offline results measure the coordination protocol with
-  rule-based agents running inside real SDK `Agent`/`Runner` calls. The LLM backend is implemented
-  and tested with fake (scripted) models only. It was not run, because no API key was available.
-  No claim is made about LLM agent quality.
+- **Two kinds of results.** The 441-run offline evaluation measures the coordination protocol with
+  rule-based agents inside real SDK `Agent`/`Runner` calls. The 40 LLM runs ("LLM backend
+  results") measure the same agents deciding with `gpt-4.1-mini`, on 5 seeds only.
+- **LLM instructions were changed after one held-out run.** The first real run (surge, Full, seed
+  7380) showed the LLM agents losing badly. The instructions and tools were then fixed on dev
+  seeds 1 and 2 only, frozen, and run on seeds 1001–1005; seed 7380 is excluded from the LLM
+  results. Details in `docs/evaluation.md`, section 9.2.
 - **Multiple comparisons.** `results/summary.md` shows 126 paired tests. With a Bonferroni
   correction (α = 0.05 / 126), only the conflict counts, constrained Full vs B0-cues door-to-doctor
   time and constrained B1 vs B0 response time remain significant. No served-rate, RED-in-window or
@@ -360,6 +453,13 @@ comparisons, the ablations and the discussion are in [`docs/evaluation.md`](docs
   `control` / `policies` constants); the dashboard keeps its own KPI fallback alongside
   `evaluation.metrics.kpis_at`; line length is not enforced by a linter (no formatter installed).
 - **Synthetic data** from one schematic city layout. No real dispatch data was used.
+- **Why the data is not written by an LLM.** The brief allows "LLM or similar libraries". The
+  generator uses Python's seeded `random` (one stream per entity type, standard library only)
+  because the evaluation compares conditions on identical worlds: the same seed must give the same
+  incidents, victims, staff and caller wording on every machine and every rerun. LLM output is not
+  reproducible, so an LLM-written world could differ between conditions. Caller reports are
+  templated text with seeded wording noise, which keeps the language realistic and the run
+  reproducible.
 
 ## Repository layout
 
@@ -377,7 +477,9 @@ comparisons, the ablations and the discussion are in [`docs/evaluation.md`](docs
 | `dashboard/` | Streamlit app (`app.py`), pure replay functions (`replay.py`), Plotly figures (`figures.py`) |
 | `data/<scenario>/` | Seed-7380 data: hospitals, stations, ambulances, staff, responders, incidents (JSON), victims and travel times (CSV), summary, SHA-256 manifest |
 | `results/` | `summary.md`, `summary.csv`, `paired.csv`; `runs/<scenario>/<condition>/offline/seed-<s>_r0/` with `metrics.json` (all runs) and `events.jsonl` (seed 7380) |
-| `tests/` | 788 pytest tests (one marked `slow`) |
+| `results_llm/` | 40 real-LLM runs: `runs/<scenario>/<condition>/{llm,llm-assist}-gpt-4.1-mini/seed-<s>_r0/` with `metrics.json` and full `events.jsonl` (token usage per agent call); `llm_vs_offline.md` paired comparison |
+| `scripts/` | LLM analysis: `compare_llm.py` (LLM vs offline on the same worlds), `llm_usage.py` (tokens, cost, fallbacks), `shadow_diff.py` and `replay.py` (LLM decision vs policy on the same input) |
+| `tests/` | 830 pytest tests (one marked `slow`) |
 | `docs/` | Design, plan, evaluation and system-flow diagram (see below) |
 | `slides/` | Phase-1 progress deck and its build script |
 
@@ -409,6 +511,7 @@ comparisons, the ablations and the discussion are in [`docs/evaluation.md`](docs
 | `docs/system_flow.mmd` | Mermaid diagram of the implemented architecture and decision-point flow |
 | `results/summary.md` | Held-out results: per-scenario tables and paired comparisons |
 | `results/summary.csv`, `results/paired.csv` | All metrics per scenario and condition; all paired differences |
+| `results_llm/llm_vs_offline.md` | Real-LLM results (`gpt-4.1-mini`) paired with offline runs on seeds 1001–1005 |
 | `prompts.md` | Prompt log: the prompts given and the key responses, per course requirement |
 | `pyproject.toml`, `requirements.txt` | Project metadata, pytest config, pinned versions |
 | `data/validation_report.json` | Result of the last data validation run |

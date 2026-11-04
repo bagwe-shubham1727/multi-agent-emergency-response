@@ -36,15 +36,10 @@ class MessageBus:
             sink: Destination of the message records.
         """
         self._sink = sink
-        self._messages: list[Message] = []
+        self._sent = 0  # messages sent so far; ids are numbered from it
         self._conversations = 0
         self._cases = 0
         self._incident_threads: dict[str, str] = {}
-
-    @property
-    def messages(self) -> tuple[Message, ...]:
-        """All messages sent so far, in order."""
-        return tuple(self._messages)
 
     def new_conversation(self) -> str:
         """Allocates a new conversation id.
@@ -117,7 +112,7 @@ class MessageBus:
         if in_reply_to is not None and not self._known(in_reply_to):
             raise ProtocolError(f"in_reply_to {in_reply_to} was never sent")
         message = Message(
-            message_id=f"M-{len(self._messages) + 1:04d}",
+            message_id=f"M-{self._sent + 1:04d}",
             t_min=t_min,
             sender=sender,
             recipient=recipient,
@@ -129,7 +124,7 @@ class MessageBus:
             conversation_id=conversation_id,
             round=round,
         )
-        self._messages.append(message)
+        self._sent += 1
         self._sink.emit(MessageRecord(t_min=t_min, message=message))
         LOGGER.debug("%s %s -> %s %s", message.message_id, sender, recipient, type)
         return message
@@ -144,4 +139,4 @@ class MessageBus:
             True if sent earlier in this run.
         """
         prefix, _, number = message_id.partition("-")
-        return prefix == "M" and number.isdigit() and 1 <= int(number) <= len(self._messages)
+        return prefix == "M" and number.isdigit() and 1 <= int(number) <= self._sent

@@ -150,6 +150,30 @@ def item_json(item: object) -> str:
 # --- Assessment ---------------------------------------------------------------
 
 
+def _report_checker(inp: AssessmentInput) -> Callable[[PriorityReport], Violation | None]:
+    """Builds the per-report check for one assessment input.
+
+    Args:
+        inp: The assessment input (caller reports and triage per incident).
+
+    Returns:
+        A function returning a violation for an invalid report, else None.
+    """
+    incidents = {i.incident_id: i for i in inp.incidents}
+
+    def check(report: PriorityReport) -> Violation | None:
+        """Checks one report against its incident."""
+        if (violation := _check_report(report)) is not None:
+            return violation
+        incident = incidents[report.incident_id]
+        # Zero patients before triage means no unit is sent, so the scene is never triaged.
+        if not incident.triaged_victims and incident.reported_victims >= 1 and report.est_patients < 1:
+            return "no_patients_before_triage", f"{incident.reported_victims} reported, 0 estimated"
+        return None
+
+    return check
+
+
 def _check_report(report: PriorityReport) -> Violation | None:
     """Checks the ranges of one priority report.
 
@@ -183,7 +207,7 @@ def validate_assessment(
     """
     keys = [i.incident_id for i in inp.incidents]
     reports, notes = _merge_items(
-        keys, output.reports, policy.reports, lambda r: r.incident_id, _check_report
+        keys, output.reports, policy.reports, lambda r: r.incident_id, _report_checker(inp)
     )
     return Validated(AssessmentOutput(reports=reports), tuple(notes))
 
@@ -232,8 +256,8 @@ def _hospital_checker(inp: HospitalInput) -> Callable[[AdmissionResponse], Viola
         if response.response not in inp.allowed_responses:
             return "response_not_allowed", response.response
         needed = {v.required_capability for v in request.victims}
-        if response.response == "ACCEPT" and not needed <= set(inp.capabilities):
-            return "accept_not_capable", f"needs {sorted(needed)}"
+        if response.response in ("ACCEPT", "COUNTER") and not needed <= set(inp.capabilities):
+            return f"{response.response.lower()}_not_capable", f"needs {sorted(needed)}"
         if response.response != "COUNTER":
             return None
         if response.counter_condition not in inp.allowed_counter_conditions:
@@ -345,6 +369,7 @@ class _DispatchChecks:
         if (dup := _duplicate([o.unit_id for o in out.orders])) is not None:
             return "duplicate_unit", dup
         sent: Counter[str] = Counter()
+        bls_seats: dict[str, list[int]] = {}
         for order in out.orders:
             unit = self._units.get(order.unit_id)
             if unit is None:
@@ -353,14 +378,34 @@ class _DispatchChecks:
                 return "unit_not_available", f"{order.unit_id} is {unit.status}"
             if order.incident_id not in self._needs:
                 return "unknown_incident", order.incident_id
-            if unit.unit_type == AmbulanceType.BLS and _red_only(self._needs[order.incident_id]):
-                return "bls_for_red_only", f"{order.unit_id} to {order.incident_id}"
             if unit.unit_class is UnitClass.AMBULANCE:
                 sent[order.incident_id] += 1
+            if unit.unit_type == AmbulanceType.BLS:
+                bls_seats.setdefault(order.incident_id, []).append(unit.seats)
         for incident_id, count in sorted(sent.items()):
             if count > pre_triage_slots(self._needs[incident_id], self._params):
                 return "pre_triage_cap", f"{count} ambulances to untriaged {incident_id}"
+        for incident_id, seats in sorted(bls_seats.items()):
+            need = self._needs[incident_id]
+            # A BLS cannot carry RED: once the BLS seats before the last one cover every
+            # non-RED patient, the last BLS is a wasted trip.
+            if need.triaged and sum(seats) - max(seats) >= non_red_waiting(need):
+                detail = f"{len(seats)} BLS for {non_red_waiting(need)} non-RED at {incident_id}"
+                return "bls_beyond_non_red", detail
         return None
+
+    def _ordered(self, out: DispatchOutput, incident_id: str, exclude: str) -> tuple[int, int]:
+        """Counts the ambulances and ALS this output orders to an incident.
+
+        ``exclude`` is the unit being checked: reusing it in another section is
+        the cross-section check's job, not this count's.
+        """
+        units = [
+            self._units[o.unit_id] for o in out.orders
+            if o.incident_id == incident_id and o.unit_id in self._units and o.unit_id != exclude
+        ]
+        ambulances = [u for u in units if u.unit_class is UnitClass.AMBULANCE]
+        return len(ambulances), sum(u.unit_type == AmbulanceType.ALS for u in ambulances)
 
     def diversions(self, out: DispatchOutput) -> Violation | None:
         """Checks the diversions section.
@@ -385,6 +430,15 @@ class _DispatchChecks:
                 return "unknown_incident", request.to_incident_id
             if request.to_incident_id == unit.incident_id:
                 return "same_target", request.to_incident_id
+            source = self._needs.get(unit.incident_id or "")
+            if source is not None and (source.suspected_red or source.red_waiting > 0):
+                return "divert_from_red", f"{request.unit_id} serves RED scene {source.incident_id}"
+            target = self._needs[request.to_incident_id]
+            ambulances, als = self._ordered(out, target.incident_id, request.unit_id)
+            if pre_triage_slots(target, self._params) - ambulances <= 0:
+                return "pre_triage_cap", f"divert {request.unit_id} to capped {target.incident_id}"
+            if target.als_needed <= target.als_en_route + als:
+                return "als_need_covered", f"{target.incident_id} needs no more ALS"
         return None
 
     def contentions(self, out: DispatchOutput) -> Violation | None:
@@ -410,6 +464,13 @@ class _DispatchChecks:
                 return "bad_contention", f"incidents {flag.incident_ids}"
             if unknown := sorted(set(flag.incident_ids) - self._needs.keys()):
                 return "unknown_incident", ",".join(unknown)
+            for incident_id in flag.incident_ids:
+                need = self._needs[incident_id]
+                ambulances, als = self._ordered(out, incident_id, flag.unit_id)
+                if pre_triage_slots(need, self._params) - ambulances <= 0:
+                    return "pre_triage_cap", f"{flag.unit_id} contested for capped {incident_id}"
+                if need.als_needed <= need.als_en_route + als:
+                    return "als_need_covered", f"{incident_id} needs no more ALS"
         return None
 
     def transports(self, out: DispatchOutput) -> Violation | None:
@@ -440,18 +501,16 @@ class _DispatchChecks:
         return None
 
 
-def _red_only(need: IncidentNeed) -> bool:
-    """Tells whether every victim still waiting at a triaged scene is RED.
-
-    A BLS cannot carry RED, so sending one there is a wasted trip.
+def non_red_waiting(need: IncidentNeed) -> int:
+    """Returns how many waiting patients at a triaged scene are not RED (a BLS can carry them).
 
     Args:
         need: The incident's need.
 
     Returns:
-        True if the scene is triaged and only RED victims wait.
+        ``est_patients_remaining - red_waiting``, never negative.
     """
-    return need.triaged and 0 < need.red_waiting == need.est_patients_remaining
+    return max(0, need.est_patients_remaining - need.red_waiting)
 
 
 def _duplicate(ids: Sequence[str]) -> str | None:

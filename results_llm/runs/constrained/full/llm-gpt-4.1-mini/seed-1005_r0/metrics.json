@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 133,
+    "ambulance_utilisation": 0.8578888888888889,
+    "black_victims": 4,
+    "conflicts": 6,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 0,
+      "FLOAT_STAFF": 2,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 1,
+      "UNIT_CONTENTION": 3
+    },
+    "controller_omissions": 0,
+    "deteriorated": 2,
+    "diversions": 0,
+    "doctor_utilisation": 0.27281746031746035,
+    "door_to_doctor_mean_min": 0.0,
+    "er_utilisation": 0.42586805555555557,
+    "fallbacks": 9,
+    "float_staff_lent": 1,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 14,
+    "messages_by_type": {
+      "ACCEPT": 18,
+      "COMMIT": 5,
+      "COUNTER": 3,
+      "ESCALATE": 4,
+      "INFORM": 35,
+      "PRIORITY_REPORT": 37,
+      "PROPOSE": 21,
+      "REJECT": 2,
+      "REQUEST": 2
+    },
+    "messages_total": 127,
+    "nurse_utilisation": 0.17290123456790124,
+    "patients_total": 35,
+    "red_in_window": 5,
+    "red_in_window_rate": 0.2777777777777778,
+    "red_response_mean_min": 40.79285714285715,
+    "red_total": 18,
+    "resolutions": {
+      "ACCEPTED": 16,
+      "ACCEPTED_AFTER_REJECT": 2,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 1,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 3
+    },
+    "responder_utilisation": 0.6156481481481482,
+    "response_time_mean_min": 31.59285714285715,
+    "response_time_p90_min": 63.46000000000003,
+    "served_rate": 0.7714285714285715,
+    "survival_weighted_score": 0.42857142857142855,
+    "unserved_critical": 5,
+    "victims_served": 27
+  },
+  "run_id": "constrained-full-llm-gpt-4.1-mini-s1005-r0",
+  "spec": {
+    "backend": "llm",
+    "condition": "full",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "constrained",
+    "seed": 1005
+  }
+}

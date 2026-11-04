@@ -187,3 +187,10 @@ def test_write_report_files_and_determinism(tmp_path: Path) -> None:
     assert "## surge (offline)" in markdown
     assert "| full | 6 |" in markdown
     assert "| full vs b0 | served_rate | 5 | +0.030 | 5/0/0 | 0.0625 |" in markdown
+
+
+def test_reaching_more_incidents_counts_as_a_win() -> None:
+    results = [_result(Condition.FULL, 1, incidents_reached=5), _result(Condition.B0, 1, incidents_reached=4)]
+    paired = report.paired_differences(results, pairs=((Condition.FULL, Condition.B0),))
+    reached = _row(paired, metric="incidents_reached")
+    assert (reached["wins"], reached["losses"]) == (1, 0)

@@ -75,10 +75,6 @@ class EventQueue:
         self._heap: list[tuple[float, int, int, Event]] = []
         self._seq = 0
 
-    def __len__(self) -> int:
-        """Number of pending events."""
-        return len(self._heap)
-
     def push(self, t: float, event: Event) -> float:
         """Schedules an event.
 

@@ -48,6 +48,7 @@ from emergency_sim.control.cases import (
     diversion_case,
     hospital_eta,
     no_accepting_case,
+    unit_by_id,
 )
 from emergency_sim.control.conditions import NegotiationConfig
 from emergency_sim.control.needs import has_unmet_need, incident_needs, unit_victims
@@ -176,10 +177,7 @@ class _Point:
         Raises:
             ProtocolError: If unknown.
         """
-        for unit in self.view.units:
-            if unit.unit_id == unit_id:
-                return unit
-        raise ProtocolError(f"unknown unit {unit_id}")
+        return unit_by_id(self.view, unit_id)
 
 
 class AgentCaller:
@@ -380,11 +378,6 @@ class AgentCoordinator:
         self._board: dict[str, PriorityReport] = {}
         self._assessed_at: dict[str, float] = {}
         self._deteriorations = DeteriorationLog()
-
-    @property
-    def messages(self) -> tuple[Message, ...]:
-        """All messages sent so far (also emitted to the sink)."""
-        return self._services.bus.messages
 
     def handle(self, point: DecisionPoint, port: EnginePort) -> None:
         """Runs phases A, B and C for one decision point.
@@ -694,9 +687,13 @@ class _TransportNegotiation:
                 break
             last_round = rnd
             counters: list[_Counter] = []
-            for hospital_id in sorted({t.current for t in active if t.current is not None}):
-                group = sorted((t for t in active if t.current == hospital_id), key=lambda t: t.unit_id)
-                counters += self._negotiate(hospital_id, group, rnd)
+            # Grouped once per round: a unit moved on by one hospital waits for the next round.
+            groups: dict[str, list[_Thread]] = {}
+            for thread in sorted(active, key=lambda t: t.unit_id):
+                if thread.current is not None:
+                    groups.setdefault(thread.current, []).append(thread)
+            for hospital_id in sorted(groups):
+                counters += self._negotiate(hospital_id, groups[hospital_id], rnd)
                 self.ctx.refresh()
             if counters:
                 self._resolve_counters(counters, rnd)

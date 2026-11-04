@@ -121,7 +121,8 @@ def test_roster_has_six_agents_with_distinct_instructions() -> None:
     assert len({s.instructions for s in specs}) == 6
     for spec in specs:
         lines = spec.instructions.splitlines()
-        assert 15 <= len(lines) <= 25, (spec.name, len(lines))
+        # Upper bound raised from 25 after the first real LLM run: step-by-step rules cut LLM errors.
+        assert 15 <= len(lines) <= 50, (spec.name, len(lines))
         assert "Reply only with the JSON object" in spec.instructions
         assert spec.tools and all(t.name in mas_tools.TOOL_FUNCTIONS for t in spec.tools)
     for spec, hospital in zip(specs[2:5], HOSPITALS, strict=True):
@@ -229,3 +230,49 @@ def test_tools_compute_the_shared_estimates() -> None:
     assert deadline["deadline_min"] == 10.0
     profile = json.loads(mas_tools.incident_type_profile(dispatch_ctx, "stroke"))
     assert profile["needed_capabilities"] == ["neuro"]
+
+
+def test_dispatch_worksheet_and_hints_match_the_shared_rules() -> None:
+    from emergency_sim.domain.enums import UnitClass
+    from emergency_sim.policies.dispatch import dispatch, priority_order
+
+    from emergency_sim.domain.enums import ResponderCapability
+    from tests.test_policies import make_team
+
+    # Two RED scenes share one nearest free ALS (a contention); a third needs a police team.
+    needs = [make_need("INC-01", 5.0, 5.0, 95, suspected_red=True, als_needed=1),
+             make_need("INC-02", 6.0, 5.0, 90, suspected_red=True, als_needed=1),
+             make_need("INC-03", 15.0, 15.0, 50, est_patients_remaining=2, access_wait_min=None,
+                       responder_caps_missing=[ResponderCapability.SCENE_CONTROL])]
+    units = [make_ambulance("AMB-01", "ALS", 5.5, 5.0), make_ambulance("AMB-02", "BLS", 14.0, 14.0),
+             make_team("FR-POL1", ["scene_control"], 16.0, 16.0)]
+    payload = make_dispatch_input(needs, units, [], [], diversion=True, escalation=True)
+    ctx = _wrapper(payload)
+    rows = json.loads(mas_tools.dispatch_worksheet(ctx))["incidents"]
+    assert [r["incident_id"] for r in rows] == [n.incident_id for n in priority_order(payload.incidents)]
+    for row, need in zip(rows, priority_order(payload.incidents), strict=True):
+        assert row["seat_short"] == max(0, need.est_patients_remaining - need.seats_en_route)
+    advice = dispatch(payload, PARAMS)
+    hints = json.loads(mas_tools.dispatch_hints(ctx))
+    assert hints["contention_candidates"] == [
+        {"unit_id": c.unit_id, "incident_ids": c.incident_ids} for c in advice.contentions
+    ]
+    assert hints["contention_candidates"] == [{"unit_id": "AMB-01", "incident_ids": ["INC-01", "INC-02"]}]
+    assert hints["responder_plan"] == [{"unit_id": "FR-POL1", "incident_id": "INC-03"}]
+    responders = {u.unit_id for u in payload.units if u.unit_class is UnitClass.RESPONDER}
+    assert [h["unit_id"] for h in hints["responder_plan"]] == [
+        o.unit_id for o in advice.orders if o.unit_id in responders
+    ]
+    assert "error" in json.loads(mas_tools.dispatch_hints(_wrapper(allocation_payload())))
+
+
+def test_llm_assist_backend_only_adds_the_hints_tool() -> None:
+    from emergency_sim.evaluation import runner
+    from emergency_sim.domain.enums import Condition
+
+    plain, assisted = (agent_specs(HOSPITALS, PARAMS, dispatch_hints=h)[1] for h in (False, True))
+    assert [t.name for t in assisted.tools] == [t.name for t in plain.tools] + [mas_tools.DISPATCH_HINTS]
+    assert "dispatch_hints()" in assisted.instructions and "dispatch_hints()" not in plain.instructions
+    spec = runner.RunSpec("surge", 1, Condition.FULL, "llm-assist", "gpt-4.1-mini", 0)
+    assert runner.backend_label(spec) == "llm-assist-gpt-4.1-mini"
+    assert runner.backend_label(runner.RunSpec("surge", 1, Condition.FULL, "llm", "gpt-4.1-mini", 0)) == "llm-gpt-4.1-mini"

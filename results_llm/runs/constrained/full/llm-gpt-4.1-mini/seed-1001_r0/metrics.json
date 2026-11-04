@@ -1,0 +1,73 @@
+{
+  "backend_label": "llm-gpt-4.1-mini",
+  "events_file": "events.jsonl",
+  "metrics": {
+    "agent_calls": 92,
+    "ambulance_utilisation": 0.872,
+    "black_victims": 0,
+    "conflicts": 2,
+    "conflicts_by_kind": {
+      "BED_REJECTION": 0,
+      "FLOAT_STAFF": 2,
+      "FLOAT_STAFF_COMPETITION": 0,
+      "NO_ACCEPTING_HOSPITAL": 0,
+      "RESERVE_RELEASE": 0,
+      "UNIT_CONTENTION": 0
+    },
+    "controller_omissions": 0,
+    "deteriorated": 6,
+    "diversions": 0,
+    "doctor_utilisation": 0.18194444444444444,
+    "door_to_doctor_mean_min": 0.3647058823529413,
+    "er_utilisation": 0.3824652777777778,
+    "fallbacks": 10,
+    "float_staff_lent": 0,
+    "hospital_full_on_arrival": 0,
+    "incidents": 14,
+    "incidents_reached": 9,
+    "messages_by_type": {
+      "ACCEPT": 12,
+      "COMMIT": 0,
+      "COUNTER": 2,
+      "ESCALATE": 0,
+      "INFORM": 26,
+      "PRIORITY_REPORT": 32,
+      "PROPOSE": 14,
+      "REJECT": 2,
+      "REQUEST": 2
+    },
+    "messages_total": 90,
+    "nurse_utilisation": 0.13216049382716047,
+    "patients_total": 36,
+    "red_in_window": 5,
+    "red_in_window_rate": 0.29411764705882354,
+    "red_response_mean_min": 24.7125,
+    "red_total": 17,
+    "resolutions": {
+      "ACCEPTED": 10,
+      "ACCEPTED_AFTER_REJECT": 2,
+      "COUNTER_DECLINED": 0,
+      "COUNTER_GRANTED": 0,
+      "ENGINE_REJECTED": 0,
+      "FORCED_ADMISSION": 0,
+      "KEPT_ASSIGNMENT": 0,
+      "RA_COMMIT": 0
+    },
+    "responder_utilisation": 0.6361111111111111,
+    "response_time_mean_min": 28.54444444444444,
+    "response_time_p90_min": 54.06000000000002,
+    "served_rate": 0.4722222222222222,
+    "survival_weighted_score": 0.37349397590361444,
+    "unserved_critical": 9,
+    "victims_served": 17
+  },
+  "run_id": "constrained-full-llm-gpt-4.1-mini-s1001-r0",
+  "spec": {
+    "backend": "llm",
+    "condition": "full",
+    "model": "gpt-4.1-mini",
+    "repeat": 0,
+    "scenario": "constrained",
+    "seed": 1001
+  }
+}

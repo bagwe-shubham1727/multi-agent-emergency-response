@@ -2,7 +2,7 @@
   "backend_label": "offline",
   "events_file": null,
   "metrics": {
-    "agent_calls": 101,
+    "agent_calls": 100,
     "ambulance_utilisation": 0.8596296296296296,
     "black_victims": 1,
     "conflicts": 2,
@@ -54,8 +54,8 @@
       "RA_COMMIT": 0
     },
     "responder_utilisation": 0.6594444444444445,
-    "response_time_mean_min": 23.254545454545454,
-    "response_time_p90_min": 35.0,
+    "response_time_mean_min": 21.354545454545455,
+    "response_time_p90_min": 34.400000000000006,
     "served_rate": 0.8181818181818182,
     "survival_weighted_score": 0.6301369863013698,
     "unserved_critical": 4,
