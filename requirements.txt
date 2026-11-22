@@ -1,6 +1,7 @@
 # Versions installed in .venv (Python 3.14) and used for development and tests.
 # Phase 1 (datagen, validate, geo) needs only the standard library.
 openai-agents==0.24.0
+mcp==2.3.0
 openai==3.37.0
 pydantic==2.14.1
 streamlit==1.66.1

@@ -11,6 +11,7 @@ authors = [{ name = "Shubham Bagwe" }]
 # report builder (pandas) are extras so the serverless bundle stays small.
 dependencies = [
     "openai-agents==0.24.0",
+    "mcp==2.3.0",
     "openai==3.37.0",
     "pydantic==2.14.1",
     "numpy==2.5.4",

@@ -1,4 +1,4 @@
-"""FastAPI app: health, scenario list, recorded runs and rate-limited live offline runs.
+"""FastAPI app: health, scenario list, recorded runs, rate-limited live offline runs and MCP (``/api/mcp``).
 
 Vercel routes ``/api/*`` here (see ``vercel.json``); locally run
 ``.venv/bin/uvicorn server.main:app --reload``.
@@ -110,12 +110,17 @@ def get_run(run_id: str, store: StoreDep) -> StoredRun:
 @app.post("/api/runs")
 def create_run(req: RunRequest, request: Request, store: StoreDep, limiter: LimiterDep) -> RunResponse:
     # Sync def: FastAPI runs it in a worker thread, so the ~2 s CPU-bound run does not block the loop.
+    return execute_run(req, store, limiter, client_ip(request))
+
+
+def execute_run(req: RunRequest, store: RunStore | None, limiter: RateLimiter | None, ip: str) -> RunResponse:
+    """Serves a cached run or computes, caches and returns a new one (shared by REST and MCP)."""
     spec = RunSpec(scenario=req.scenario, seed=req.seed, condition=req.condition)
     rid = run_id(spec, "offline")
     if store is not None and (cached := store.get(rid)) is not None:
         return RunResponse(run_id=rid, scenario=req.scenario, condition=req.condition, seed=req.seed,
                            metrics=RunMetrics.model_validate(cached["metrics"]))
-    if limiter is not None and not limiter.allow(f"runs:{client_ip(request)}"):
+    if limiter is not None and not limiter.allow(f"runs:{ip}"):
         raise HTTPException(429, f"rate limit: {limiter.limit} new runs per minute", headers={"Retry-After": "60"})
     metrics = run_simulation(spec).metrics
     if store is not None:
@@ -163,3 +168,6 @@ def playground_decide(
         return playground.decide(run, req.seq, x_openai_key, req.model)
     except playground.PlaygroundError as error:
         raise HTTPException(error.status, str(error)) from None
+
+
+import server.mcp_server  # noqa: E402, F401  -- mounts /api/mcp; last because it imports the names above
