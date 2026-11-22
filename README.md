@@ -70,6 +70,24 @@ On Vercel, `vercel.json` routes `/api/*` to the FastAPI service and everything e
 The API installs only the core dependencies in `pyproject.toml`; the dashboard extras stay local.
 Design notes: [docs/adr/0001-web-architecture.md](docs/adr/0001-web-architecture.md).
 
+### MCP server
+
+The API also serves the simulator as an MCP server (stateless Streamable HTTP) at `/api/mcp`:
+
+```bash
+claude mcp add --transport http emergency-mas https://multi-agent-emergency-response.vercel.app/api/mcp
+```
+
+Other clients (Claude Desktop, Cursor) take the same URL as a remote HTTP server; locally use
+`http://localhost:8000/api/mcp`. Tools:
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `list_scenarios` | none | scenario names and conditions (same as `GET /api/scenarios`) |
+| `list_runs` | `scenario?` `condition?` `backend?` `limit` (default 20) | compact run summaries: ids, seed, `survival_weighted_score`, `response_time_mean_min`, `events_url` |
+| `get_run` | `run_id` | the full stored run (same as `GET /api/runs/{run_id}`) |
+| `run_simulation` | `scenario` `condition` `seed` (default 7380) | a new or cached offline run (same as `POST /api/runs`, sharing its 10 new runs/min limit) |
+
 CLI reference (`python -m emergency_sim.cli`):
 
 | Command | Main options | Defaults |
