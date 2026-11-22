@@ -228,3 +228,8 @@ dev_llm/
 prompts.md
 .vercel
 .env*
+
+# Python template ignores lib/; the web app keeps code there
+!web/src/lib/
+# agent worktrees
+.claude/

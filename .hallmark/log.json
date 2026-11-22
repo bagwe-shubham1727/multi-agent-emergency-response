@@ -1,0 +1,28 @@
+[
+ {
+  "shape": "Bento Grid",
+  "theme": "console",
+  "axes": "dark/grotesk-sans/chromatic-amber",
+  "hero": "Counter",
+  "nav": "edge-aligned",
+  "footer": "colophon block",
+  "imagery": "the product",
+  "photos": [],
+  "entry": "web/src/app/page.tsx",
+  "fingerprint": "2fdd56",
+  "sections": [
+   "hero: live run panel",
+   "agents table",
+   "record bento",
+   "close: replay",
+   "footer"
+  ],
+  "signature": "a live 180-minute run read out in instrument figures",
+  "waived": [
+   "mono run id as page title (an id the system wrote)"
+  ],
+  "prompt": "Emergency response MAS showcase: overview, runs explorer, replay, BYO-key playground",
+  "date": "2026-11-22",
+  "mode": "build"
+ }
+]

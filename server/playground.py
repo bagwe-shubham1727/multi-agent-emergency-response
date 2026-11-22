@@ -1,0 +1,93 @@
+"""Agent playground: re-run one recorded agent decision with the visitor's own OpenAI key.
+
+The input is the exact payload the agent saw in a recorded LLM run (read from that run's
+event log in Blob), so the visitor's answer can be set beside the recorded one. The key is
+used for one request on a client built for it and is never stored, logged or echoed.
+"""
+
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from typing import Any, Final
+
+import httpx
+import openai
+from agents import ModelSettings, OpenAIResponsesModel, RunConfig
+
+from emergency_sim.mas.backend import LLM_MAX_TURNS, LLM_REQUEST_TIMEOUT_S, SdkBackend, build_agent
+from emergency_sim.mas.specs import agent_specs, specs_by_name
+from emergency_sim.policies.params import PolicyParams
+from emergency_sim.scenarios import scenario_for
+
+MODELS: Final = ("gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano")
+
+
+class PlaygroundError(Exception):
+    """A failure safe to show the visitor (never contains the key)."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@lru_cache(maxsize=16)
+def agent_calls(events_url: str) -> dict[int, dict[str, Any]]:
+    """Recorded agent calls of one run by seq; the URL comes from the run store, never the client."""
+    res = httpx.get(events_url, timeout=15)
+    res.raise_for_status()
+    calls = {}
+    for line in res.text.splitlines():
+        if '"agent_call"' in line:  # skip json.loads on the other ~90% of lines
+            ev = json.loads(line)
+            if ev["kind"] == "agent_call":
+                calls[ev["seq"]] = ev
+    return calls
+
+
+def summary(call: dict[str, Any]) -> dict[str, Any]:
+    return {"seq": call["seq"], "t_min": call["t_min"], "agent": call["agent"], "triggers": call["triggers"],
+            "source": call["source"]}
+
+
+def decide(run: dict[str, Any], seq: int, api_key: str, model: str) -> dict[str, Any]:
+    """Runs the agent of recorded call ``seq`` on its recorded input with the visitor's key."""
+    if not run.get("events_url") or not run["backend"].startswith("llm"):
+        raise PlaygroundError(400, "only recorded LLM runs with an event log can be replayed")
+    call = agent_calls(run["events_url"]).get(seq)
+    if call is None:
+        raise PlaygroundError(404, f"run has no agent call with seq {seq}")
+
+    params = PolicyParams()
+    hospitals = scenario_for(run["scenario"], run["seed"]).hospitals
+    specs = agent_specs(hospitals, params, dispatch_hints=run["backend"].startswith("llm-assist"))
+    spec = specs_by_name(specs)[call["agent"]]
+    client = openai.AsyncOpenAI(api_key=api_key, max_retries=0)
+    agent = build_agent(spec, OpenAIResponsesModel(model=model, openai_client=client),
+                        ModelSettings(timeout=LLM_REQUEST_TIMEOUT_S))
+    # Tracing off: the default exporter would send traces with the server's own key.
+    backend = SdkBackend(f"playground-{model}", [spec], {spec.name: agent}, params,
+                         run_config=RunConfig(tracing_disabled=True, workflow_name="ems-playground"),
+                         max_turns=LLM_MAX_TURNS, fallback_on_error=False, measure_latency=True)
+    try:
+        decision = backend.decide(spec.name, spec.input_type.model_validate(call["input"]))
+    except openai.AuthenticationError:
+        raise PlaygroundError(401, "OpenAI rejected this API key") from None
+    except openai.PermissionDeniedError:
+        raise PlaygroundError(403, f"this key cannot use {model}") from None
+    except openai.RateLimitError:
+        raise PlaygroundError(429, "OpenAI rate limit or quota reached for this key") from None
+    except Exception as error:  # message may quote the request; report only the kind
+        raise PlaygroundError(502, f"the agent call failed ({type(error).__name__})") from None
+
+    return {
+        **summary(call),
+        "model": model,
+        "input": call["input"],
+        "recorded": {"output": call["output"], "tool_calls": call["tool_calls"], "usage": call["usage"],
+                     "latency_ms": call["latency_ms"], "backend": call["backend"]},
+        "yours": {"output": decision.output.model_dump(mode="json"),
+                  "tool_calls": [t.model_dump(mode="json") for t in decision.tool_calls],
+                  "usage": decision.usage.model_dump(mode="json") if decision.usage else None,
+                  "latency_ms": decision.latency_ms},
+    }

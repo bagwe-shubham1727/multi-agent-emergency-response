@@ -7,15 +7,17 @@ Vercel routes ``/api/*`` here (see ``vercel.json``); locally run
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from emergency_sim.domain.enums import Condition
 from emergency_sim.domain.outcomes import RunMetrics
 from emergency_sim.evaluation.runner import RunSpec, run_id, run_simulation
+from server import playground
 from server.store import RateLimiter, RunStore, get_limiter, get_store
 
 log = logging.getLogger(__name__)
@@ -124,3 +126,40 @@ def create_run(req: RunRequest, request: Request, store: StoreDep, limiter: Limi
         except Exception:  # a lost cache write must not fail a run the visitor already paid 2 s for
             log.exception("could not cache run %s", rid)
     return RunResponse(run_id=rid, scenario=req.scenario, condition=req.condition, seed=req.seed, metrics=metrics)
+
+
+# --------------------------------------------------------------------------- playground (bring your own key)
+
+KEY_PATTERN = re.compile(r"sk-[A-Za-z0-9_\-]{20,300}")
+
+
+class DecideRequest(BaseModel):
+    run_id: str
+    seq: int = Field(ge=0)
+    model: Literal["gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano"] = "gpt-4.1-mini"
+
+
+@app.get("/api/playground/runs/{run_id}/calls")
+def playground_calls(run_id: str, store: StoreDep) -> list[dict[str, Any]]:
+    run = require_store(store).get(run_id)
+    if run is None or not run["events_url"] or not run["backend"].startswith("llm"):
+        raise HTTPException(404, f"no recorded LLM run {run_id!r} with an event log")
+    return [playground.summary(c) for c in playground.agent_calls(run["events_url"]).values()]
+
+
+@app.post("/api/playground/decide")
+def playground_decide(
+    req: DecideRequest, request: Request, store: StoreDep, limiter: LimiterDep,
+    x_openai_key: Annotated[str, Header(description="Your OpenAI API key; used for this call only, never stored")],
+) -> dict[str, Any]:
+    if not KEY_PATTERN.fullmatch(x_openai_key):
+        raise HTTPException(400, "that does not look like an OpenAI API key")
+    run = require_store(store).get(req.run_id)
+    if run is None:
+        raise HTTPException(404, f"no run {req.run_id!r}")
+    if limiter is not None and not limiter.allow(f"play:{client_ip(request)}"):
+        raise HTTPException(429, f"rate limit: {limiter.limit} playground calls per minute", headers={"Retry-After": "60"})
+    try:
+        return playground.decide(run, req.seq, x_openai_key, req.model)
+    except playground.PlaygroundError as error:
+        raise HTTPException(error.status, str(error)) from None
