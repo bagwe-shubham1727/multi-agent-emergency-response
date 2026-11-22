@@ -1,0 +1,18 @@
+# Not needed at runtime: results are served from Postgres/Blob, not the filesystem.
+results/
+results_llm/
+slides/
+docs/
+dashboard/
+scripts/
+tests/
+dev_llm/
+prompts.md
+# Full local pin list (dashboard etc.); the API function must install only pyproject's slim deps.
+requirements.txt
+.venv/
+.streamlit/
+.impeccable/
+.playwright-mcp/
+web/node_modules/
+web/.next/

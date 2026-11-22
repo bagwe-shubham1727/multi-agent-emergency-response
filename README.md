@@ -34,7 +34,7 @@ python3.14 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Run every command from the project root.
 
 ```bash
-# Tests (830 tests, about 40 s; hermetic, no network, no API key)
+# Tests (834 tests, about 40 s; hermetic, no network, no API key)
 .venv/bin/python -m pytest -q
 .venv/bin/python -m pytest -q -m "not slow"     # skip the 21-seed grid test
 
@@ -58,6 +58,17 @@ env -u OPENAI_API_KEY .venv/bin/python -m emergency_sim.cli grid \
 # RESULTS_DIR=results (or any comma-separated list of folders) narrows it.
 .venv/bin/streamlit run dashboard/app.py
 ```
+
+### Web app (FastAPI + Next.js, deployed on Vercel)
+
+```bash
+.venv/bin/uvicorn server.main:app --reload --port 8000   # API: /api/health, /api/scenarios, POST /api/runs, /api/docs
+cd web && npm install && npm run dev                       # http://localhost:3000; /api/* is proxied to :8000
+```
+
+On Vercel, `vercel.json` routes `/api/*` to the FastAPI service and everything else to Next.js.
+The API installs only the core dependencies in `pyproject.toml`; the dashboard extras stay local.
+Design notes: [docs/adr/0001-web-architecture.md](docs/adr/0001-web-architecture.md).
 
 CLI reference (`python -m emergency_sim.cli`):
 

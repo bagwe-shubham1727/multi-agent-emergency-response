@@ -7,18 +7,22 @@ requires-python = ">=3.14"
 authors = [{ name = "Shubham Bagwe" }]
 # Pinned versions are documented in requirements.txt. The project is run from
 # the repository root (python -m emergency_sim...) and is not pip-installed.
+# Core deps are what the Vercel API function installs; the dashboard and the
+# report builder (pandas) are extras so the serverless bundle stays small.
 dependencies = [
     "openai-agents==0.24.0",
     "openai==3.37.0",
     "pydantic==2.14.1",
-    "streamlit==1.66.1",
-    "plotly==7.1.0",
-    "pandas==3.1.0",
     "numpy==2.5.4",
+    "fastapi==0.162.5",
 ]
 
 [project.optional-dependencies]
-test = ["pytest==9.1.1"]
+dashboard = ["streamlit==1.66.1", "plotly==7.1.0", "pandas==3.1.0"]
+test = ["pytest==9.1.1", "httpx==0.28.1"]
+
+[tool.vercel]
+entrypoint = "server.main:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
