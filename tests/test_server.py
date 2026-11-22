@@ -150,3 +150,31 @@ def test_vercel_deploy_refuses_to_start_without_stores() -> None:
     proc = subprocess.run([sys.executable, "-c", "import server.store"], env={**env, "VERCEL": "1"},
                           capture_output=True, text=True, check=False, cwd=Path(__file__).parents[1])
     assert proc.returncode != 0 and "must be set on Vercel" in proc.stderr
+
+
+def test_run_store_reuses_its_connection_and_reconnects_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import psycopg
+
+    from server.store import RunStore
+
+    class Conn:
+        def __init__(self, fail: bool) -> None:
+            self.fail, self.closed, self.calls = fail, False, 0
+
+        def execute(self, sql: str, params: Any = None) -> Any:
+            self.calls += 1
+            if self.fail:
+                raise psycopg.OperationalError("server closed the connection")
+            return self
+
+        def fetchone(self) -> dict[str, str]:
+            return {"run_id": "x"}
+
+        def close(self) -> None:
+            self.closed = True
+
+    made = [Conn(fail=True), Conn(fail=False)]
+    monkeypatch.setattr("server.store.psycopg.connect", lambda *a, **k: made.pop(0))
+    store = RunStore("postgres://fake")
+    assert store.get("x") == {"run_id": "x"} and store.get("x") == {"run_id": "x"}
+    assert made == []  # dead connection replaced once, then reused

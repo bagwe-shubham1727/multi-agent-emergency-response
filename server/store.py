@@ -8,6 +8,7 @@ Both read their connection settings from the environment Vercel injects
 from __future__ import annotations
 
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -22,45 +23,55 @@ COLUMNS = "run_id, scenario, condition, backend, seed, repeat, source, metrics, 
 
 
 class RunStore:
-    """Thin query layer over the ``runs`` table; one short connection per call (serverless)."""
+    """Thin query layer over the ``runs`` table, keeping one connection per warm instance."""
 
     def __init__(self, url: str) -> None:
         self.url = url
+        self._local = threading.local()  # one connection per worker thread, reused across requests
 
-    def _conn(self) -> psycopg.Connection[dict[str, Any]]:
-        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, connect_timeout=5)
+    def _execute(self, sql: str, params: Any = None) -> psycopg.Cursor[dict[str, Any]]:
+        # A fresh Neon connection costs ~300 ms (loadtest/README.md), so reuse it; Neon closes idle
+        # connections when its compute suspends, so reconnect once. Every query here is idempotent.
+        for attempt in (0, 1):
+            conn = getattr(self._local, "conn", None)
+            if conn is None or conn.closed:
+                conn = self._local.conn = psycopg.connect(self.url, autocommit=True, row_factory=dict_row,
+                                                          connect_timeout=5)
+            try:
+                return conn.execute(sql, params)
+            except psycopg.OperationalError:
+                conn.close()
+                if attempt:
+                    raise
+        raise AssertionError("unreachable")
 
     def migrate(self) -> None:
-        with self._conn() as conn:
-            conn.execute(SCHEMA)
+        self._execute(SCHEMA)
 
     def get(self, run_id: str) -> dict[str, Any] | None:
-        with self._conn() as conn:
-            return conn.execute(f"select {COLUMNS} from runs where run_id = %s", (run_id,)).fetchone()
+        return self._execute(f"select {COLUMNS} from runs where run_id = %s", (run_id,)).fetchone()
 
     def list(self, *, scenario: str | None, condition: str | None, backend: str | None,
              limit: int) -> list[dict[str, Any]]:
-        with self._conn() as conn:
-            return conn.execute(
-                f"select {COLUMNS} from runs"
-                " where (%(s)s::text is null or scenario = %(s)s)"
-                " and (%(c)s::text is null or condition = %(c)s)"
-                " and (%(b)s::text is null or backend = %(b)s)"
-                " order by scenario, condition, backend, seed, repeat limit %(n)s",
-                {"s": scenario, "c": condition, "b": backend, "n": limit},
-            ).fetchall()
+        return self._execute(
+            f"select {COLUMNS} from runs"
+            " where (%(s)s::text is null or scenario = %(s)s)"
+            " and (%(c)s::text is null or condition = %(c)s)"
+            " and (%(b)s::text is null or backend = %(b)s)"
+            " order by scenario, condition, backend, seed, repeat limit %(n)s",
+            {"s": scenario, "c": condition, "b": backend, "n": limit},
+        ).fetchall()
 
     def save(self, row: dict[str, Any], *, overwrite: bool = False) -> None:
         """Inserts a run; ``overwrite`` (seeding) refreshes metrics and events_url of an existing one."""
         on_conflict = ("do update set metrics = excluded.metrics, events_url = excluded.events_url, source = excluded.source"
                        if overwrite else "do nothing")
-        with self._conn() as conn:
-            conn.execute(
-                "insert into runs (run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url)"
-                " values (%(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
-                f" %(source)s, %(metrics)s, %(events_url)s) on conflict (run_id) {on_conflict}",
-                {**row, "metrics": Jsonb(row["metrics"])},
-            )
+        self._execute(
+            "insert into runs (run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url)"
+            " values (%(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
+            f" %(source)s, %(metrics)s, %(events_url)s) on conflict (run_id) {on_conflict}",
+            {**row, "metrics": Jsonb(row["metrics"])},
+        )
 
 
 class RateLimiter:

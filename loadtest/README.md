@@ -96,5 +96,22 @@ mean 1.8 ms, p50 1.7 ms, p95 2.2 ms, p99 2.5 ms, max 5.0 ms.
 Reading: the framework adds about 1-2 ms; the database endpoints cost about 290 ms (get,
 cached-run) to 390 ms (list) at p50. Most of that is probably the new connection to Neon plus
 the round trips (not profiled separately). Throughput of the mixed run is bounded by that latency (8 closed-loop workers), not by CPU.
-A pooled connection would be the first thing to try if this mattered. These are local numbers;
-they say nothing about Vercel's cold starts or network path.
+These are local numbers; they say nothing about Vercel's cold starts or network path.
+
+### After reusing connections (2026-11-22)
+
+The numbers above led to one change: `RunStore` now keeps one Neon connection per worker thread
+and reconnects once if Neon has closed it. A single shared connection was tried first; it only
+reached p50 242 ms because the 8 workers queued on it. Same machine, same mix, `-c 8 -duration 30s`,
+local uvicorn on port 8000:
+
+| Endpoint | Requests | OK | 429 | Failed | req/s | Mean ms | p50 ms | p95 ms | p99 ms | Max ms |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| health | 1711 | 1711 | 0 | 0 | 57.0 | 1.3 | 0.9 | 4.0 | 6.0 | 15.6 |
+| list | 1720 | 1720 | 0 | 0 | 57.3 | 50.8 | 47.7 | 72.5 | 117.9 | 436.4 |
+| get | 1742 | 1742 | 0 | 0 | 58.1 | 43.2 | 40.7 | 58.7 | 99.1 | 336.8 |
+| cached-run | 1710 | 1710 | 0 | 0 | 57.0 | 43.8 | 41.4 | 59.7 | 98.8 | 337.5 |
+| **overall** | 6883 | 6883 | 0 | 0 | 229.4 | 34.8 | 40.0 | 59.9 | 99.1 | 436.4 |
+
+Overall throughput went from 31.9 to 229.4 req/s (7.2x) and p50 from 293.8 to 40.0 ms. What
+remains is mostly the round trip from this machine to Neon in us-east (about 35 ms per query).
