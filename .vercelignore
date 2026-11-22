@@ -16,3 +16,5 @@ requirements.txt
 .playwright-mcp/
 web/node_modules/
 web/.next/
+# Go load-test tool; runs from a dev machine, never inside the function.
+loadtest/

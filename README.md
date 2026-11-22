@@ -69,6 +69,8 @@ cd web && npm install && npm run dev                       # http://localhost:30
 On Vercel, `vercel.json` routes `/api/*` to the FastAPI service and everything else to Next.js.
 The API installs only the core dependencies in `pyproject.toml`; the dashboard extras stay local.
 Design notes: [docs/adr/0001-web-architecture.md](docs/adr/0001-web-architecture.md).
+Load testing: [loadtest/](loadtest/README.md) is a standalone Go tool (standard library only, not deployed)
+that reports per-endpoint p50/p95/p99 latency and throughput; measured local numbers are in its README.
 
 CLI reference (`python -m emergency_sim.cli`):
 
