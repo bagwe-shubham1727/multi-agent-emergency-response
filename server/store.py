@@ -1,0 +1,99 @@
+"""Neon Postgres store for run metrics (recorded and live) and the Upstash rate limiter.
+
+Both read their connection settings from the environment Vercel injects
+(``DATABASE_URL``; ``KV_REST_API_URL`` / ``KV_REST_API_TOKEN``). Locally,
+``set -a; source .env.local; set +a`` after ``npx vercel env pull`` gives the same.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+SCHEMA = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
+COLUMNS = "run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url, created_at"
+
+
+class RunStore:
+    """Thin query layer over the ``runs`` table; one short connection per call (serverless)."""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def _conn(self) -> psycopg.Connection[dict[str, Any]]:
+        return psycopg.connect(self.url, autocommit=True, row_factory=dict_row, connect_timeout=5)
+
+    def migrate(self) -> None:
+        with self._conn() as conn:
+            conn.execute(SCHEMA)
+
+    def get(self, run_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            return conn.execute(f"select {COLUMNS} from runs where run_id = %s", (run_id,)).fetchone()
+
+    def list(self, *, scenario: str | None, condition: str | None, backend: str | None,
+             limit: int) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            return conn.execute(
+                f"select {COLUMNS} from runs"
+                " where (%(s)s::text is null or scenario = %(s)s)"
+                " and (%(c)s::text is null or condition = %(c)s)"
+                " and (%(b)s::text is null or backend = %(b)s)"
+                " order by scenario, condition, backend, seed, repeat limit %(n)s",
+                {"s": scenario, "c": condition, "b": backend, "n": limit},
+            ).fetchall()
+
+    def save(self, row: dict[str, Any], *, overwrite: bool = False) -> None:
+        """Inserts a run; ``overwrite`` (seeding) refreshes metrics and events_url of an existing one."""
+        on_conflict = ("do update set metrics = excluded.metrics, events_url = excluded.events_url, source = excluded.source"
+                       if overwrite else "do nothing")
+        with self._conn() as conn:
+            conn.execute(
+                "insert into runs (run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url)"
+                " values (%(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
+                f" %(source)s, %(metrics)s, %(events_url)s) on conflict (run_id) {on_conflict}",
+                {**row, "metrics": Jsonb(row["metrics"])},
+            )
+
+
+class RateLimiter:
+    """Fixed-window counter per key in Upstash Redis (REST API, so no Redis client dependency)."""
+
+    def __init__(self, url: str, token: str, *, limit: int, window_s: int = 60) -> None:
+        self.url, self.token, self.limit, self.window_s = url.rstrip("/"), token, limit, window_s
+
+    def allow(self, key: str) -> bool:
+        bucket = f"rl:{key}:{int(time.time()) // self.window_s}"
+        res = httpx.post(
+            f"{self.url}/pipeline", headers={"Authorization": f"Bearer {self.token}"}, timeout=3,
+            json=[["INCR", bucket], ["EXPIRE", bucket, str(self.window_s)]],
+        )
+        res.raise_for_status()
+        return int(res.json()[0]["result"]) <= self.limit
+
+
+RUNS_PER_MINUTE = 10
+_on_vercel = bool(os.environ.get("VERCEL"))
+_db_url = os.environ.get("DATABASE_URL")
+_kv_url, _kv_token = os.environ.get("KV_REST_API_URL"), os.environ.get("KV_REST_API_TOKEN")
+if _on_vercel and not (_db_url and _kv_url and _kv_token):
+    # Fail closed: a public deploy must never serve CPU-bound runs without the limiter.
+    raise RuntimeError("DATABASE_URL, KV_REST_API_URL and KV_REST_API_TOKEN must be set on Vercel")
+
+STORE: RunStore | None = RunStore(_db_url) if _db_url else None
+LIMITER: RateLimiter | None = RateLimiter(_kv_url, _kv_token, limit=RUNS_PER_MINUTE) if _kv_url and _kv_token else None
+
+
+def get_store() -> RunStore | None:
+    return STORE
+
+
+def get_limiter() -> RateLimiter | None:
+    return LIMITER

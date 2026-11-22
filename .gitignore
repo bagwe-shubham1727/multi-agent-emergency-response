@@ -226,3 +226,5 @@ __marimo__/
 dev_llm/
 .impeccable/
 prompts.md
+.vercel
+.env*

@@ -1,10 +1,68 @@
-"""Smoke tests for the FastAPI server (server/main.py)."""
+"""Tests for the FastAPI server (server/main.py) with in-memory stand-ins for Postgres and Redis."""
 
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
 from fastapi.testclient import TestClient
 
+import server.main as main
 from server.main import app
+from server.store import RateLimiter, get_limiter, get_store
+
+
+class FakeStore:
+    def __init__(self) -> None:
+        self.rows: dict[str, dict[str, Any]] = {}
+        self.list_args: dict[str, Any] = {}
+
+    def get(self, run_id: str) -> dict[str, Any] | None:
+        return self.rows.get(run_id)
+
+    def list(self, **kwargs: Any) -> list[dict[str, Any]]:
+        self.list_args = kwargs
+        return list(self.rows.values())
+
+    def save(self, row: dict[str, Any], *, overwrite: bool = False) -> None:
+        self.rows.setdefault(row["run_id"], {**row, "created_at": datetime.now(UTC)})
+
+
+class FakeLimiter:
+    limit = 1
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def allow(self, key: str) -> bool:
+        self.calls += 1
+        return self.calls <= self.limit
+
+
+@pytest.fixture
+def deps() -> Any:
+    store, limiter = FakeStore(), FakeLimiter()
+    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_limiter] = lambda: limiter
+    yield store, limiter
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def no_deps() -> Any:
+    app.dependency_overrides[get_store] = lambda: None
+    app.dependency_overrides[get_limiter] = lambda: None
+    yield
+    app.dependency_overrides.clear()
+
 
 client = TestClient(app)
+RUN = {"scenario": "normal", "condition": "b0", "seed": 7380}
 
 
 def test_health() -> None:
@@ -17,14 +75,78 @@ def test_scenarios_lists_names_and_conditions() -> None:
     assert "full" in body["conditions"] and "b0" in body["conditions"]
 
 
-def test_offline_run_returns_metrics() -> None:
-    res = client.post("/api/runs", json={"scenario": "normal", "condition": "b0", "seed": 7380})
+def test_offline_run_returns_metrics(no_deps: None) -> None:
+    res = client.post("/api/runs", json=RUN)
     assert res.status_code == 200
     body = res.json()
     assert body["run_id"] == "normal-b0-offline-s7380-r0"
     assert 0.0 <= body["metrics"]["survival_weighted_score"] <= 1.0
 
 
-def test_run_rejects_bad_input() -> None:
+def test_run_rejects_bad_input(no_deps: None) -> None:
     assert client.post("/api/runs", json={"scenario": "mars", "condition": "b0"}).status_code == 422
-    assert client.post("/api/runs", json={"scenario": "normal", "condition": "b0", "seed": 0}).status_code == 422
+    assert client.post("/api/runs", json={**RUN, "seed": 0}).status_code == 422
+
+
+def test_live_run_is_cached_and_not_rate_limited_on_repeat(deps: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, limiter = deps
+    first = client.post("/api/runs", json=RUN).json()
+    assert store.rows[first["run_id"]]["source"] == "live"
+
+    def boom(*_: Any, **__: Any) -> None:
+        raise AssertionError("cached run was recomputed")
+
+    monkeypatch.setattr(main, "run_simulation", boom)
+    again = client.post("/api/runs", json=RUN)
+    assert again.status_code == 200 and again.json() == first
+    assert limiter.calls == 1
+
+
+def test_new_runs_over_the_limit_get_429(deps: Any) -> None:
+    assert client.post("/api/runs", json=RUN).status_code == 200
+    res = client.post("/api/runs", json={**RUN, "seed": 7381})
+    assert res.status_code == 429 and res.headers["retry-after"] == "60"
+
+
+def test_list_and_get_runs(deps: Any) -> None:
+    store, _ = deps
+    client.post("/api/runs", json=RUN)
+    rows = client.get("/api/runs", params={"scenario": "normal", "condition": "b0"}).json()
+    assert [r["run_id"] for r in rows] == ["normal-b0-offline-s7380-r0"]
+    assert store.list_args == {"scenario": "normal", "condition": "b0", "backend": None, "limit": 100}
+    assert client.get("/api/runs/normal-b0-offline-s7380-r0").json()["backend"] == "offline"
+    assert client.get("/api/runs/nope").status_code == 404
+    assert client.get("/api/runs", params={"limit": 501}).status_code == 422
+
+
+def test_stored_runs_need_a_store(no_deps: None) -> None:
+    assert client.get("/api/runs").status_code == 503
+
+
+def test_rate_limiter_counts_per_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    counts: dict[str, int] = {}
+
+    class Res:
+        def __init__(self, n: int) -> None:
+            self.n = n
+
+        def raise_for_status(self) -> None: ...
+
+        def json(self) -> list[dict[str, int]]:
+            return [{"result": self.n}, {"result": 1}]
+
+    def fake_post(url: str, *, json: list[list[str]], **_: Any) -> Res:
+        assert url == "https://kv.example/pipeline" and json[1][0] == "EXPIRE"
+        counts[json[0][1]] = counts.get(json[0][1], 0) + 1
+        return Res(counts[json[0][1]])
+
+    monkeypatch.setattr("server.store.httpx.post", fake_post)
+    limiter = RateLimiter("https://kv.example/", "t", limit=2)
+    assert [limiter.allow("a"), limiter.allow("a"), limiter.allow("a"), limiter.allow("b")] == [True, True, False, True]
+
+
+def test_vercel_deploy_refuses_to_start_without_stores() -> None:
+    env = {k: v for k, v in os.environ.items() if k not in {"DATABASE_URL", "KV_REST_API_URL", "KV_REST_API_TOKEN"}}
+    proc = subprocess.run([sys.executable, "-c", "import server.store"], env={**env, "VERCEL": "1"},
+                          capture_output=True, text=True, check=False, cwd=Path(__file__).parents[1])
+    assert proc.returncode != 0 and "must be set on Vercel" in proc.stderr
