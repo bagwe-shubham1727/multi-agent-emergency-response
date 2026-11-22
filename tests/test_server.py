@@ -39,7 +39,9 @@ class FakeLimiter:
     def __init__(self) -> None:
         self.calls = 0
 
-    def allow(self, key: str) -> bool:
+    def allow(self, key: str, limit: int | None = None) -> bool:
+        if key.startswith("read:"):  # reads have their own looser limit, tested separately
+            return True
         self.calls += 1
         return self.calls <= self.limit
 
@@ -178,3 +180,37 @@ def test_run_store_reuses_its_connection_and_reconnects_once(monkeypatch: pytest
     store = RunStore("postgres://fake")
     assert store.get("x") == {"run_id": "x"} and store.get("x") == {"run_id": "x"}
     assert made == []  # dead connection replaced once, then reused
+
+
+def test_sentry_events_never_carry_an_openai_key() -> None:
+    from server.observability import redact_keys
+
+    key = "sk-proj-" + "Z" * 40
+    event = {"request": {"headers": {"X-Openai-Key": key}},
+             "exception": {"values": [{"stacktrace": {"frames": [{"vars": {"k": f"'{key}'"}}]}}]}}
+    assert key not in str(redact_keys(event)) and "[redacted openai key]" in str(redact_keys(event))
+    clean = {"message": "no secrets here"}
+    assert redact_keys(clean) is clean
+
+
+def test_reads_have_their_own_per_ip_limit() -> None:
+    class ReadLimiter:
+        limit = 10
+
+        def __init__(self) -> None:
+            self.seen: list[tuple[str, int | None]] = []
+
+        def allow(self, key: str, limit: int | None = None) -> bool:
+            self.seen.append((key, limit))
+            return False
+
+    limiter = ReadLimiter()
+    app.dependency_overrides[get_store] = FakeStore
+    app.dependency_overrides[get_limiter] = lambda: limiter
+    try:
+        res = client.get("/api/runs", headers={"x-forwarded-for": "203.0.113.9"})
+        assert res.status_code == 429 and res.headers["retry-after"] == "60"
+        assert limiter.seen == [("read:203.0.113.9", main.READS_PER_MINUTE)]
+        assert client.get("/api/health").status_code == 200  # health and the catalogue stay open
+    finally:
+        app.dependency_overrides.clear()

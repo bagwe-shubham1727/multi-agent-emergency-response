@@ -11,16 +11,19 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from emergency_sim.domain.enums import Condition
 from emergency_sim.domain.outcomes import RunMetrics
 from emergency_sim.evaluation.runner import RunSpec, run_id, run_simulation
-from server import playground
+from server import observability, playground
 from server.store import RateLimiter, RunStore, get_limiter, get_store
 
 log = logging.getLogger(__name__)
+observability.init()
 
 ScenarioName = Literal["normal", "surge", "constrained"]
 SCENARIOS: tuple[ScenarioName, ...] = ("normal", "surge", "constrained")
@@ -73,6 +76,20 @@ def client_ip(request: Request) -> str:
     # Vercel overwrites x-forwarded-for with the real client IP, so it cannot be spoofed there.
     forwarded = request.headers.get("x-forwarded-for")
     return forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+
+
+READS_PER_MINUTE = 120
+READ_PATHS = ("/api/runs", "/api/playground/runs/", "/api/mcp")
+
+
+@app.middleware("http")
+async def limit_reads(request: Request, call_next: Any) -> Response:
+    """Looser per-IP limit on everything that reads Postgres; new runs keep their own 10/min."""
+    if request.url.path.startswith(READ_PATHS) and (request.method == "GET" or request.url.path == "/api/mcp"):
+        limiter = app.dependency_overrides.get(get_limiter, get_limiter)()
+        if limiter is not None and not await run_in_threadpool(limiter.allow, f"read:{client_ip(request)}", READS_PER_MINUTE):
+            return JSONResponse({"detail": f"rate limit: {READS_PER_MINUTE} reads per minute"}, 429, headers={"Retry-After": "60"})
+    return await call_next(request)
 
 
 @app.get("/api/health")

@@ -18,6 +18,7 @@ dependencies = [
     "fastapi==0.162.5",
     "httpx==0.28.1",
     "psycopg[binary]==3.3.9",
+    "sentry-sdk[fastapi]==2.75.0",
 ]
 
 [project.optional-dependencies]

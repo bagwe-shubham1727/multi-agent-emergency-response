@@ -80,14 +80,14 @@ class RateLimiter:
     def __init__(self, url: str, token: str, *, limit: int, window_s: int = 60) -> None:
         self.url, self.token, self.limit, self.window_s = url.rstrip("/"), token, limit, window_s
 
-    def allow(self, key: str) -> bool:
+    def allow(self, key: str, limit: int | None = None) -> bool:
         bucket = f"rl:{key}:{int(time.time()) // self.window_s}"
         res = httpx.post(
             f"{self.url}/pipeline", headers={"Authorization": f"Bearer {self.token}"}, timeout=3,
             json=[["INCR", bucket], ["EXPIRE", bucket, str(self.window_s)]],
         )
         res.raise_for_status()
-        return int(res.json()[0]["result"]) <= self.limit
+        return int(res.json()[0]["result"]) <= (limit or self.limit)
 
 
 RUNS_PER_MINUTE = 10

@@ -51,7 +51,9 @@ class Limiter:
     def __init__(self) -> None:
         self.calls = 0
 
-    def allow(self, key: str) -> bool:
+    def allow(self, key: str, limit: int | None = None) -> bool:
+        if key.startswith("read:"):
+            return True
         self.calls += 1
         return True
 

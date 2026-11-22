@@ -3,7 +3,7 @@
 CSYE7380 Theory & Prac App AI Gen Model · Prof. Subrata Das · Shubham Bagwe · due 4 Nov 2026, 18:00
 
 Status (3 Nov 2026): complete. Engine, agents, negotiation, evaluation and dashboard are
-implemented; 830 tests pass. The offline held-out evaluation (441 runs, rule-based agents inside
+implemented; 854 tests pass. The offline held-out evaluation (441 runs, rule-based agents inside
 the SDK) is in `results/`. The same agents were then run with a real LLM (`gpt-4.1-mini`, 40
 held-out runs) in `results_llm/`. The offline evaluation replaces a first one (378 runs) that a
 code review showed was confounded by caller reports that revealed hidden triage (see "Honest
@@ -34,7 +34,7 @@ python3.14 -m venv .venv && .venv/bin/pip install -r requirements.txt
 Run every command from the project root.
 
 ```bash
-# Tests (834 tests, about 40 s; hermetic, no network, no API key)
+# Tests (854 tests, about 45 s; hermetic, no network, no API key)
 .venv/bin/python -m pytest -q
 .venv/bin/python -m pytest -q -m "not slow"     # skip the 21-seed grid test
 
@@ -61,14 +61,38 @@ env -u OPENAI_API_KEY .venv/bin/python -m emergency_sim.cli grid \
 
 ### Web app (FastAPI + Next.js, deployed on Vercel)
 
+Live at https://multi-agent-emergency-response.vercel.app. Pages: an overview with a live run
+panel, `/runs` (the 481 recorded runs, filters in the URL), `/runs/<id>` (metrics and a
+minute-by-minute replay of the event log) and `/playground` (re-run one recorded agent decision
+with your own OpenAI key, set beside the recorded answer).
+
+| API route | What it does |
+|---|---|
+| `GET /api/health`, `GET /api/scenarios` | liveness; scenario and condition names |
+| `GET /api/runs?scenario=&condition=&backend=&limit=` | recorded and cached runs from Neon Postgres |
+| `GET /api/runs/{run_id}` | one run, with the Blob URL of its event log if it kept one |
+| `POST /api/runs` | a live offline run (cached; new runs 10/min per IP) |
+| `GET /api/playground/runs/{run_id}/calls` | the agent calls of a recorded LLM run |
+| `POST /api/playground/decide` | one agent call on its recorded input, `X-OpenAI-Key` header (10/min per IP) |
+| `/api/mcp` | MCP server, below |
+| `/api/docs` | OpenAPI UI |
+
 ```bash
-.venv/bin/uvicorn server.main:app --reload --port 8000   # API: /api/health, /api/scenarios, POST /api/runs, /api/docs
-cd web && npm install && npm run dev                       # http://localhost:3000; /api/* is proxied to :8000
+npx vercel env pull .env.local && set -a && source .env.local && set +a   # Neon, Blob, Upstash
+PYTHONPATH=. .venv/bin/uvicorn server.main:app --reload --port 8000
+cd web && npm install && npm run dev            # http://localhost:3000; /api/* is proxied to :8000
+npm run e2e                                      # Playwright smoke tests (E2E_BASE_URL to target a deploy)
 ```
 
-On Vercel, `vercel.json` routes `/api/*` to the FastAPI service and everything else to Next.js.
-The API installs only the core dependencies in `pyproject.toml`; the dashboard extras stay local.
-Design notes: [docs/adr/0001-web-architecture.md](docs/adr/0001-web-architecture.md).
+Without the env vars the API still runs: live runs work uncached and unlimited, and the routes that
+need Postgres return 503. On Vercel it refuses to start without them. `vercel.json` routes `/api/*`
+to the FastAPI service and everything else to Next.js; the function installs only the core
+dependencies in `pyproject.toml`. CI (`.github/workflows/ci.yml`) runs the Python tests, the web lint,
+typecheck and build, and the Go tests; `e2e.yml` runs Playwright against a deployment.
+
+Operations: [docs/runbook.md](docs/runbook.md). Decisions: [ADR 0001](docs/adr/0001-web-architecture.md)
+(architecture), [0002](docs/adr/0002-stores-and-limits.md) (stores, cache, limits),
+[0003](docs/adr/0003-byo-key-playground.md) (playground), [0004](docs/adr/0004-mcp-server.md) (MCP).
 Load testing: [loadtest/](loadtest/README.md) is a standalone Go tool (standard library only, not deployed)
 that reports per-endpoint p50/p95/p99 latency and throughput; measured local numbers are in its README.
 
@@ -89,6 +113,8 @@ Other clients (Claude Desktop, Cursor) take the same URL as a remote HTTP server
 | `list_runs` | `scenario?` `condition?` `backend?` `limit` (default 20) | compact run summaries: ids, seed, `survival_weighted_score`, `response_time_mean_min`, `events_url` |
 | `get_run` | `run_id` | the full stored run (same as `GET /api/runs/{run_id}`) |
 | `run_simulation` | `scenario` `condition` `seed` (default 7380) | a new or cached offline run (same as `POST /api/runs`, sharing its 10 new runs/min limit) |
+
+MCP requests count toward the 120 reads/min per-IP limit.
 
 CLI reference (`python -m emergency_sim.cli`):
 
