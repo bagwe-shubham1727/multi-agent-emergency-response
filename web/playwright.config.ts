@@ -14,6 +14,8 @@ export default defineConfig({
     extraHTTPHeaders: bypass ? { "x-vercel-protection-bypass": bypass, "x-vercel-set-bypass-cookie": "true" } : {},
     // Local only: reuse an already-downloaded Chromium instead of installing another.
     launchOptions: process.env.PW_CHROMIUM_PATH ? { executablePath: process.env.PW_CHROMIUM_PATH } : {},
-    trace: "retain-on-failure",
+    // Traces record request headers, including the bypass secret: never in CI, where they become artifacts.
+    trace: process.env.CI ? "off" : "retain-on-failure",
+    screenshot: "only-on-failure",
   },
 });

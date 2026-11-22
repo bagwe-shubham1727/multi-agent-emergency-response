@@ -37,5 +37,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-traces
-          path: web/test-results/
+          name: playwright-failures
+          path: web/test-results/  # screenshots and page snapshots only; traces are off in CI
+          retention-days: 7

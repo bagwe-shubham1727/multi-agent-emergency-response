@@ -193,6 +193,16 @@ def test_sentry_events_never_carry_an_openai_key() -> None:
     assert redact_keys(clean) is clean
 
 
+def test_sentry_events_never_carry_store_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    from server.observability import redact_keys
+
+    monkeypatch.setenv("KV_REST_API_TOKEN", "upstash-token-123")
+    event = {"message": "connect to postgresql://neondb_owner:pa55word@ep-x.us-east-1.aws.neon.tech/neondb failed",
+             "extra": {"headers": "Bearer upstash-token-123"}}
+    out = str(redact_keys(event))
+    assert "pa55word" not in out and "upstash-token-123" not in out and "postgresql://[redacted]@ep-x" in out
+
+
 def test_reads_have_their_own_per_ip_limit() -> None:
     class ReadLimiter:
         limit = 10
