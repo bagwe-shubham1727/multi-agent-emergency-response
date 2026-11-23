@@ -18,3 +18,6 @@ web/node_modules/
 web/.next/
 # Go load-test tool; runs from a dev machine, never inside the function.
 loadtest/
+# Secrets never ship in the upload; runtime values come from Vercel env vars.
+.env*
+.vercel/
