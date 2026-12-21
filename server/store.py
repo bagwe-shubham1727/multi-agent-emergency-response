@@ -69,18 +69,33 @@ class RunStore:
             conn.execute("select 1")
 
     def save(self, row: dict[str, Any], *, overwrite: bool = False) -> None:
-        """Inserts a run; ``overwrite`` (seeding) refreshes metrics and events_url of an existing one."""
+        """Inserts a run.
+
+        ``overwrite`` (seeding) refreshes metrics, events_url and source of an existing row. Without it a live
+        run replaces only another live row (a stale cache entry), never a recorded one, and new live rows stop
+        at ``MAX_LIVE_ROWS`` so anonymous visitors cannot fill the database.
+        """
         on_conflict = (
             "do update set metrics = excluded.metrics, events_url = excluded.events_url, source = excluded.source"
             if overwrite
-            else "do nothing"
+            else "do update set metrics = excluded.metrics where runs.source = 'live' and excluded.source = 'live'"
         )
         self._execute(
             "insert into runs (run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url)"
-            " values (%(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
-            f" %(source)s, %(metrics)s, %(events_url)s) on conflict (run_id) {on_conflict}",
-            {**row, "metrics": Jsonb(row["metrics"])},
+            " select %(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
+            " %(source)s, %(metrics)s, %(events_url)s"
+            " where %(source)s::text <> 'live' or (select count(*) from runs where source = 'live') < %(cap)s"
+            f" on conflict (run_id) {on_conflict}",
+            {**row, "metrics": Jsonb(row["metrics"]), "cap": MAX_LIVE_ROWS},
         )
+
+    def delete_live(self) -> int:
+        """Drops every cached live run (after a reseed their numbers may come from older code)."""
+        return self._execute("delete from runs where source = 'live'").rowcount
+
+
+MAX_LIVE_ROWS = 5000
+"""Cap on cached visitor runs: about 10 MB, far inside the free Neon tier."""
 
 
 class LimiterUnavailable(Exception):

@@ -44,7 +44,9 @@ RETRY_LATER = {"Retry-After": "30"}
 @app.middleware("http")
 async def limit_reads(request: Request, call_next: Any) -> Response:
     """Looser per-IP limit on everything that reads a store; new runs keep their own 10/min."""
-    if request.url.path.startswith(READ_PATHS):
+    path = request.url.path
+    # The deep health check opens a Neon connection and pings Upstash; plain liveness stays free.
+    if path.startswith(READ_PATHS) or (path == "/api/health" and "deep" in request.query_params):
         limiter = app.dependency_overrides.get(get_limiter, get_limiter)()
         try:
             allowed = limiter is None or await run_in_threadpool(limiter.allow, f"read:{client_ip(request)}",
@@ -70,7 +72,8 @@ async def log_requests(request: Request, call_next: Any) -> Response:
     finally:
         route = request.scope.get("route")
         access_log.info(json.dumps({
-            "route": getattr(route, "path", request.url.path), "method": request.method, "status": status,
+            # Route template, never the raw path: probes for random URLs must not mint a log key each.
+            "route": getattr(route, "path", "(unmatched)"), "method": request.method, "status": status,
             "duration_ms": round((time.perf_counter() - start) * 1000, 1),
         }))
 
@@ -113,9 +116,26 @@ def health(store: StoreDep, limiter: LimiterDep, response: Response, deep: bool 
     return {"status": "ok" if ok else "degraded", "checks": checks}
 
 
-app.get("/api/scenarios")(api.scenarios)
+# Recorded runs and the catalogue change only on a deploy or reseed: let Vercel's CDN serve repeats, so a
+# shared link does not cost a Neon query and two Upstash commands per view. Errors are never cached.
+IMMUTABLE = "public, s-maxage=300, stale-while-revalidate=3600"
+
+
+@app.get("/api/scenarios")
+def scenarios(response: Response) -> dict[str, list[str]]:
+    response.headers["Cache-Control"] = IMMUTABLE
+    return api.scenarios()
+
+
 app.get("/api/runs")(api.list_runs)
-app.get("/api/runs/{run_id}")(api.get_run)
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str, store: StoreDep, response: Response) -> api.StoredRun:
+    run = api.get_run(run_id, store)
+    if run.source == "recorded":  # live rows can be replaced by a recompute
+        response.headers["Cache-Control"] = IMMUTABLE
+    return run
 
 
 @app.post("/api/runs")

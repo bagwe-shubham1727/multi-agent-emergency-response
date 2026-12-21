@@ -137,3 +137,17 @@ def test_recorded_agent_missing_from_current_specs_is_404(client: Any, monkeypat
     monkeypatch.setattr(playground, "agent_calls", lambda url: renamed)
     res = decide(c)
     assert res.status_code == 404 and "retired_agent" in res.json()["detail"]
+
+
+def test_busy_playground_sheds_load_and_frees_its_slot(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    c, _ = client
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(playground, "_SLOTS", slots)
+    slots.acquire()  # another visitor's call is in flight
+    res = decide(c)
+    assert res.status_code == 503 and "busy" in res.json()["detail"]
+    slots.release()
+    assert decide(c).status_code == 200
+    assert slots.acquire(blocking=False)  # the finished call gave its slot back

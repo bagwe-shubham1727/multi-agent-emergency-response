@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import os
 import tomllib
@@ -12,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 import psycopg
 from fastapi import Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from emergency_sim.domain.enums import Condition
 from emergency_sim.domain.outcomes import RunMetrics
@@ -77,16 +78,36 @@ def require_store(store: RunStore | None) -> RunStore:
 # own egress IP, so every visitor would share one read bucket. The web service passes the visitor's IP in
 # x-visitor-ip instead, trusted only alongside this shared secret (set in both services' env).
 INTERNAL_API_SECRET: str = os.environ.get("INTERNAL_API_SECRET", "")
+if os.environ.get("VERCEL") and not INTERNAL_API_SECRET:
+    log.warning("INTERNAL_API_SECRET is not set: server-rendered reads from all visitors share one rate-limit bucket")
+
+# Every visitor shares this many new (uncached) runs a minute, so rotating addresses cannot buy unlimited CPU.
+GLOBAL_RUNS_PER_MINUTE = 60
+
+
+def rate_key(ip: str) -> str:
+    """The limiter key for an address: IPv6 collapses to its /64, which one subscriber usually owns whole."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 def client_ip(request: Request) -> str:
+    """The rate-limit key of the visitor behind a request (see ``rate_key``)."""
     secret = request.headers.get("x-internal-secret", "")
     visitor = request.headers.get("x-visitor-ip")
     if INTERNAL_API_SECRET and visitor and hmac.compare_digest(secret.encode(), INTERNAL_API_SECRET.encode()):
-        return visitor.split(",")[0].strip()
+        return rate_key(visitor.split(",")[0].strip())
     # Vercel overwrites x-forwarded-for with the real client IP, so it cannot be spoofed there.
     forwarded = request.headers.get("x-forwarded-for")
-    return forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+    ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+    return rate_key(ip)
 
 
 def scenarios() -> dict[str, list[str]]:
@@ -126,10 +147,15 @@ def execute_run(req: RunRequest, store: RunStore | None, limiter: RateLimiter | 
         except psycopg.Error:  # Postgres down: a cache lookup that fails is a miss, the run needs no database
             log.warning("run cache lookup failed for %s; computing it", rid)
     if cached is not None:
-        return RunResponse(run_id=rid, scenario=req.scenario, condition=req.condition, seed=req.seed,
-                           metrics=RunMetrics.model_validate(cached["metrics"]))
+        try:
+            return RunResponse(run_id=rid, scenario=req.scenario, condition=req.condition, seed=req.seed,
+                               metrics=RunMetrics.model_validate(cached["metrics"]))
+        except ValidationError:  # stored by an older RunMetrics: recompute; save() then replaces a live row
+            log.warning("cached run %s no longer matches RunMetrics; recomputing", rid)
     try:
         allowed = limiter is None or limiter.allow(f"runs:{ip}")
+        if limiter is not None and allowed and not limiter.allow("runs:global", GLOBAL_RUNS_PER_MINUTE):
+            raise HTTPException(503, "the simulator is busy; try again shortly", headers={"Retry-After": "30"})
     except LimiterUnavailable:  # CPU-bound runs never go unlimited
         raise HTTPException(503, "rate limiter unavailable; try again shortly", headers={"Retry-After": "30"}) from None
     if limiter is not None and not allowed:

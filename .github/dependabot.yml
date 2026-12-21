@@ -1,0 +1,19 @@
+# Weekly version updates. Each update is a PR, so it goes through ci (and deploys only once merged).
+version: 2
+updates:
+  - package-ecosystem: pip  # requirements.txt; pyproject.toml must be bumped in the same PR (test_architecture)
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
+    directory: /web
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch: { update-types: [minor, patch] }
+  - package-ecosystem: gomod
+    directory: /loadtest
+    schedule: { interval: monthly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

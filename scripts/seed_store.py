@@ -24,6 +24,7 @@ from emergency_sim.evaluation.runner import METRICS_FILE, read_result, run_id
 from server.store import RunStore
 
 ROOTS = (Path("results/runs"), Path("results_llm/runs"))
+VERCEL_CLI = "vercel@65.15.0"  # pinned: the blob commands' flags and output format change between releases
 
 
 def blob_cli(*args: str) -> str:
@@ -34,7 +35,8 @@ def blob_cli(*args: str) -> str:
     so the token never appears on a command line (where ``ps`` would show it).
     """
     env = {k: v for k, v in os.environ.items() if k not in ("VERCEL_OIDC_TOKEN", "BLOB_STORE_ID")}
-    proc = subprocess.run(["npx", "vercel", "blob", *args], capture_output=True, text=True, env=env)
+    proc = subprocess.run(["npx", "--yes", VERCEL_CLI, "blob", *args], capture_output=True, text=True, env=env,
+                          timeout=300)
     out = proc.stdout + proc.stderr  # the CLI prints its "Success! <url>" line on stderr
     if proc.returncode:
         raise RuntimeError(f"vercel blob {args[0]} failed: {out.strip().splitlines()[-1:]}")
@@ -73,6 +75,8 @@ def main() -> None:
         if not (store.url and os.environ.get("BLOB_READ_WRITE_TOKEN")):
             raise SystemExit("DATABASE_URL and BLOB_READ_WRITE_TOKEN must be set (see the docstring)")
         store.migrate()
+        # Live rows cache visitor runs computed by older code; drop them so they are recomputed.
+        print(f"dropped {store.delete_live()} cached live runs", flush=True)
 
     uploaded = rows = 0
     for f in files:
@@ -80,8 +84,9 @@ def main() -> None:
         label = json.loads(f.read_text(encoding="utf-8"))["backend_label"]
         rid = run_id(result.spec, label)
         old_url = (store.get(rid) or {}).get("events_url") if store.url else None
-        events_url = old_url
+        events_url = None  # a run that kept no log must not keep pointing at an old one
         if result.log_path is not None:
+            events_url = old_url
             pathname = blob_pathname(rid, result.log_path)
             if not (old_url and old_url.split("?")[0].endswith("/" + pathname)):
                 events_url = "(upload)" if args.dry_run else upload(result.log_path, pathname)

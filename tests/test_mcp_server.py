@@ -70,7 +70,8 @@ def test_run_simulation_caches_and_shares_the_rate_limit(deps: Any) -> None:
     assert call("run_simulation", scenario="normal", condition="b0")["structuredContent"] == first["structuredContent"]
     limited = call("run_simulation", scenario="normal", condition="b0", seed=7381)
     assert limited["isError"] and "429" in limited["content"][0]["text"]
-    assert limiter.keys == ["runs:203.0.113.9", "runs:203.0.113.9"]  # cached repeat skipped the limiter
+    # The cached repeat skipped the limiter; the global cap counts only runs the visitor was allowed.
+    assert limiter.keys == ["runs:203.0.113.9", "runs:global", "runs:203.0.113.9"]
 
 
 def test_run_simulation_rejects_bad_input(deps: Any) -> None:

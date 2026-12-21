@@ -229,9 +229,15 @@ def test_deep_health_check_reports_each_dependency() -> None:
     class Up:
         def ping(self) -> None: ...
 
+        def allow(self, key: str, limit: int | None = None) -> bool:
+            return True
+
     class Down:
         def ping(self) -> None:
             raise OSError("connection refused")
+
+        def allow(self, key: str, limit: int | None = None) -> bool:
+            raise LimiterUnavailable("down")  # the read limit fails open, so the check still runs
 
     app.dependency_overrides[get_store] = Up
     app.dependency_overrides[get_limiter] = Down
@@ -244,6 +250,65 @@ def test_deep_health_check_reports_each_dependency() -> None:
         assert client.get("/api/health").json() == {"status": "ok"}  # shallow check touches nothing
     finally:
         app.dependency_overrides.clear()
+
+
+def test_deep_health_check_counts_against_the_read_limit() -> None:
+    class Deny:
+        def __init__(self) -> None:
+            self.keys: list[str] = []
+
+        def ping(self) -> None: ...
+
+        def allow(self, key: str, limit: int | None = None) -> bool:
+            self.keys.append(key)
+            return False
+
+    deny = Deny()
+    app.dependency_overrides[get_store] = Deny
+    app.dependency_overrides[get_limiter] = lambda: deny
+    try:
+        assert client.get("/api/health?deep=1").status_code == 429
+        assert client.get("/api/health").status_code == 200  # liveness stays free
+        assert deny.keys == ["read:testclient"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_ipv6_visitors_share_a_bucket_per_64() -> None:
+    from server.api import rate_key
+
+    assert rate_key("2001:db8:1:2:aaaa::1") == rate_key("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert rate_key("2001:db8:1:3::1") != rate_key("2001:db8:1:2::1")
+    assert rate_key("::ffff:198.51.100.7") == rate_key("198.51.100.7") == "198.51.100.7"
+    assert rate_key("unknown") == "unknown"
+
+
+def test_global_cap_sheds_new_runs_with_503(deps: Any) -> None:
+    _store, limiter = deps
+    limiter.allow = lambda key, limit=None: key != "runs:global"  # type: ignore[method-assign]
+    res = client.post("/api/runs", json=RUN)
+    assert res.status_code == 503 and res.headers["retry-after"] == "30"
+
+
+def test_stale_cached_run_is_recomputed_and_replaced(deps: Any) -> None:
+    store, limiter = deps
+    limiter.limit = 2  # the recompute is a new run
+    first = client.post("/api/runs", json=RUN).json()
+    row = store.rows[first["run_id"]]
+    row["metrics"] = {k: v for k, v in row["metrics"].items() if k != "survival_weighted_score"}  # older schema
+    again = client.post("/api/runs", json=RUN)
+    assert again.status_code == 200 and again.json() == first
+    assert "survival_weighted_score" in store.rows[first["run_id"]]["metrics"]
+
+
+def test_recorded_runs_and_catalogue_are_cdn_cacheable(deps: Any) -> None:
+    store, _ = deps
+    assert "s-maxage" in client.get("/api/scenarios").headers["cache-control"]
+    live = client.post("/api/runs", json=RUN).json()["run_id"]
+    assert "cache-control" not in client.get(f"/api/runs/{live}").headers  # live rows can be replaced
+    store.rows[live]["source"] = "recorded"
+    assert "s-maxage" in client.get(f"/api/runs/{live}").headers["cache-control"]
+    assert "cache-control" not in client.get("/api/runs/nope").headers  # errors are never cached
 
 
 def test_every_request_logs_one_structured_line(deps: Any) -> None:

@@ -8,6 +8,7 @@ used for one request on a client built for it and is never stored, logged or ech
 from __future__ import annotations
 
 import json
+import threading
 from functools import lru_cache
 from typing import Any, Literal, get_args
 
@@ -15,7 +16,7 @@ import httpx
 import openai
 from agents import ModelSettings, OpenAIResponsesModel, RunConfig
 
-from emergency_sim.mas.backend import LLM_MAX_TURNS, LLM_REQUEST_TIMEOUT_S, SdkBackend, build_agent
+from emergency_sim.mas.backend import LLM_MAX_TURNS, SdkBackend, build_agent
 from emergency_sim.mas.specs import agent_specs, specs_by_name
 from emergency_sim.policies.params import PolicyParams
 from emergency_sim.scenarios import scenario_for
@@ -23,6 +24,10 @@ from emergency_sim.scenarios import scenario_for
 # The one model allowlist: the API validates against it and serves it to the web client.
 Model = Literal["gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano"]
 MODELS: tuple[str, ...] = get_args(Model)
+# A visitor waits on one decision, so each request gets 20 s (the grid allows 60); with LLM_MAX_TURNS turns
+# that stays inside Vercel's 300 s function limit. Two calls at a time per instance leave threads for reads.
+PLAYGROUND_REQUEST_TIMEOUT_S = 20.0
+_SLOTS = threading.BoundedSemaphore(2)
 
 
 class PlaygroundError(Exception):
@@ -72,11 +77,13 @@ def decide(run: dict[str, Any], seq: int, api_key: str, model: str) -> dict[str,
         raise PlaygroundError(404, f"agent {call['agent']!r} no longer exists in this version")
     client = openai.AsyncOpenAI(api_key=api_key, max_retries=0)
     agent = build_agent(spec, OpenAIResponsesModel(model=model, openai_client=client),
-                        ModelSettings(timeout=LLM_REQUEST_TIMEOUT_S))
+                        ModelSettings(timeout=PLAYGROUND_REQUEST_TIMEOUT_S))
     # Tracing off: the default exporter would send traces with the server's own key.
     backend = SdkBackend(f"playground-{model}", [spec], {spec.name: agent}, params,
                          run_config=RunConfig(tracing_disabled=True, workflow_name="ems-playground"),
                          max_turns=LLM_MAX_TURNS, fallback_on_error=False, measure_latency=True)
+    if not _SLOTS.acquire(blocking=False):  # each call pins a worker thread for up to minutes
+        raise PlaygroundError(503, "the playground is busy; try again in a minute")
     try:
         decision = backend.decide(spec.name, spec.input_type.model_validate(call["input"]))
     except openai.AuthenticationError:
@@ -87,6 +94,8 @@ def decide(run: dict[str, Any], seq: int, api_key: str, model: str) -> dict[str,
         raise PlaygroundError(429, "OpenAI rate limit or quota reached for this key") from None
     except Exception as error:  # message may quote the request; report only the kind
         raise PlaygroundError(502, f"the agent call failed ({type(error).__name__})") from None
+    finally:
+        _SLOTS.release()
 
     return {
         **summary(call),

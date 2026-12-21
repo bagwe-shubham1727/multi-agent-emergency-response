@@ -286,3 +286,16 @@ def test_relative_import_resolution_from_package_init() -> None:
         "from . import state\nfrom ..domain import enums", "emergency_sim.engine", is_package=True
     )
     assert [name for _, name in imports] == ["emergency_sim.engine", "emergency_sim.domain"]
+
+
+def test_pyproject_and_requirements_pin_the_same_versions() -> None:
+    """Vercel installs pyproject.toml, CI installs requirements.txt: a bump in one alone would test other code."""
+    import tomllib
+
+    root = Path(__file__).parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    pinned = set(project["dependencies"]) | {d for extra in project["optional-dependencies"].values() for d in extra}
+    lines = (root / "requirements.txt").read_text(encoding="utf-8").splitlines()
+    required = {line.strip() for line in lines if line.strip() and not line.startswith("#")}
+    assert pinned <= required, f"pinned in pyproject.toml but not requirements.txt: {sorted(pinned - required)}"
+    assert required <= pinned | {"uvicorn==0.54.0"}, f"only in requirements.txt: {sorted(required - pinned)}"
