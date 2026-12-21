@@ -10,6 +10,11 @@ const view = (t: number, x: number, y: number): View => ({
 const line = (o: object) => JSON.stringify(o);
 
 describe("parseEvents", () => {
+  it("skips a message line without a message object instead of crashing", () => {
+    const r = parseEvents([line({ seq: 0, t_min: 1, kind: "message" }), line({ seq: 1, t_min: 1, kind: "message", message: null })].join("\n"));
+    expect(r.trail).toEqual([]);
+  });
+
   it("reads horizon, snapshots and trail, and pads the bounds by one", () => {
     const text = [
       line({ seq: 0, t_min: 0, kind: "run_start", scenario_data: { horizon_min: 120 } }),

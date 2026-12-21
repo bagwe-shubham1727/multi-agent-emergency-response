@@ -74,7 +74,7 @@ export function RunsTable() {
       )}
       {!!runs.data?.length && (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table runs-table">
             <thead>
               <tr>
                 {COLUMNS.map((c, i) => (

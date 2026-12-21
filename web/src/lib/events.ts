@@ -37,6 +37,7 @@ export function parseEvents(text: string): Replay {
       const h = (ev.scenario_data as { horizon_min?: unknown } | undefined)?.horizon_min;
       if (typeof h === "number") horizon = h;
     } else if (ev.kind === "message") {
+      if (typeof ev.message !== "object" || ev.message === null) continue; // malformed line: skip, never crash
       const m = ev.message as Message;
       const to = m.recipient === "all" ? "all" : agentName(m.recipient);
       trail.push({ seq: ev.seq, t: ev.t_min, who: `${agentName(m.sender)} to ${to}`, what: `${m.type}${m.incident_id ? ` ${m.incident_id}` : ""}`, why: m.rationale, tone: "person" });

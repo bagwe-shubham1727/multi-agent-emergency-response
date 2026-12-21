@@ -51,8 +51,11 @@ export class ApiError extends Error {
   }
 }
 
+/** A hung API must end in the page's error state, not an endless spinner. */
+export const API_TIMEOUT_MS = 10_000;
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init);
+  const res = await fetch(path, { signal: AbortSignal.timeout(API_TIMEOUT_MS), ...init });
   if (!res.ok) {
     let detail = res.statusText;
     try {

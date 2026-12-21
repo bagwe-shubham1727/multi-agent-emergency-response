@@ -108,7 +108,8 @@ export function RunPanel() {
 }
 
 function RunError({ error }: { error: Error }) {
+  // The read limit and the new-run limit both answer 429; the server's text says which one was hit.
   if (error instanceof ApiError && error.status === 429)
-    return <>Ten new runs a minute per visitor. Wait a minute, or rerun a seed you already ran.</>;
+    return <>Rate limited ({error.message}). Wait a minute, or rerun a seed you already ran.</>;
   return <>The run failed: {error.message}. Try again.</>;
 }

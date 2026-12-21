@@ -11,7 +11,7 @@ export function Replay({ eventsUrl }: { eventsUrl: string }) {
   const replay = useQuery({
     queryKey: ["events", eventsUrl],
     queryFn: async () => {
-      const res = await fetch(eventsUrl);
+      const res = await fetch(eventsUrl, { signal: AbortSignal.timeout(30_000) }); // logs run to ~4 MB
       if (!res.ok) throw new Error(`event log returned ${res.status}`);
       return parseEvents(await res.text());
     },
