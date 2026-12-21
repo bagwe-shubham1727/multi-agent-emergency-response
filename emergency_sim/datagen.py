@@ -28,9 +28,14 @@ import hashlib
 import json
 import platform
 import random
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from . import geo
+
+type Row = dict[str, Any]
+"""A generated record (hospital, unit, staff member, incident, victim, CSV row)."""
 
 GENERATOR_VERSION = "1.2.0"
 DEFAULT_SEED = 7380
@@ -74,63 +79,105 @@ CONDITION_RED_WINDOW = {"cardiac arrest": (8, 12)}
 # not always (see REPORT_UNDERTRIAGE_P), so the report hints at severity
 # without giving away the triage. "stroke" uses the same wording for both; every
 # stroke victim is RED, so the incident type already says as much.
-INCIDENT_TYPES = {
+INCIDENT_TYPES: dict[str, Row] = {
     "multi_vehicle_collision": dict(
-        victims=(3, 7), weight=3, p_black=0.05,
-        conditions={"blunt chest trauma": 3, "head injury (TBI)": 2, "long-bone fracture": 3,
-                    "internal bleeding": 1, "crush injury": 1, "lacerations": 3, "sprain / whiplash": 3},
+        victims=(3, 7),
+        weight=3,
+        p_black=0.05,
+        conditions={
+            "blunt chest trauma": 3,
+            "head injury (TBI)": 2,
+            "long-bone fracture": 3,
+            "internal bleeding": 1,
+            "crush injury": 1,
+            "lacerations": 3,
+            "sprain / whiplash": 3,
+        },
         responders=["extrication", "scene_control"],
-        phrase="a multi-car pile-up", hazard="vehicles are smoking and people are trapped",
-        hazard_mild="people are hurt but out of the cars and talking"),
+        phrase="a multi-car pile-up",
+        hazard="vehicles are smoking and people are trapped",
+        hazard_mild="people are hurt but out of the cars and talking",
+    ),
     "building_fire": dict(
-        victims=(2, 6), weight=2, p_black=0.04,
-        conditions={"smoke inhalation": 5, "major burns (>20% TBSA)": 2, "minor burns": 3,
-                    "lacerations": 1},
+        victims=(2, 6),
+        weight=2,
+        p_black=0.04,
+        conditions={"smoke inhalation": 5, "major burns (>20% TBSA)": 2, "minor burns": 3, "lacerations": 1},
         responders=["fire_suppression", "scene_control"],
-        phrase="a fire in an apartment building", hazard="someone was pulled out badly burned or not breathing well",
-        hazard_mild="people got out but are coughing"),
+        phrase="a fire in an apartment building",
+        hazard="someone was pulled out badly burned or not breathing well",
+        hazard_mild="people got out but are coughing",
+    ),
     "chemical_spill": dict(
-        victims=(2, 5), weight=1, p_black=0.0,
+        victims=(2, 5),
+        weight=1,
+        p_black=0.0,
         conditions={"chemical exposure": 1},
         responders=["hazmat", "scene_control"],
-        phrase="a chemical leak at a warehouse", hazard="someone has collapsed and others are coughing",
-        hazard_mild="there is a strong smell and people's eyes are burning"),
+        phrase="a chemical leak at a warehouse",
+        hazard="someone has collapsed and others are coughing",
+        hazard_mild="there is a strong smell and people's eyes are burning",
+    ),
     "structural_collapse": dict(
-        victims=(2, 5), weight=1, p_black=0.08,
+        victims=(2, 5),
+        weight=1,
+        p_black=0.08,
         conditions={"crush injury": 3, "head injury (TBI)": 2, "long-bone fracture": 2, "lacerations": 2},
         responders=["heavy_rescue", "scene_control"],
-        phrase="part of a building has collapsed", hazard="people are trapped under the rubble",
-        hazard_mild="people got out with cuts and injuries"),
+        phrase="part of a building has collapsed",
+        hazard="people are trapped under the rubble",
+        hazard_mild="people got out with cuts and injuries",
+    ),
     "cardiac_event": dict(
-        victims=(1, 1), weight=3, p_black=0.0,
+        victims=(1, 1),
+        weight=3,
+        p_black=0.0,
         conditions={"cardiac arrest": 1, "chest pain (suspected MI)": 2},
         responders=[],
-        phrase="a person who collapsed clutching their chest", hazard="they are not responding and a bystander is starting CPR",
-        hazard_mild="they are awake but sweating and in pain"),
+        phrase="a person who collapsed clutching their chest",
+        hazard="they are not responding and a bystander is starting CPR",
+        hazard_mild="they are awake but sweating and in pain",
+    ),
     "stroke": dict(
-        victims=(1, 1), weight=2, p_black=0.0,
+        victims=(1, 1),
+        weight=2,
+        p_black=0.0,
         conditions={"stroke symptoms": 1},
         responders=[],
-        phrase="an older adult with slurred speech", hazard="one side of the face is drooping",
-        hazard_mild="one side of the face is drooping"),
+        phrase="an older adult with slurred speech",
+        hazard="one side of the face is drooping",
+        hazard_mild="one side of the face is drooping",
+    ),
     "fall": dict(
-        victims=(1, 1), weight=2, p_black=0.0,
+        victims=(1, 1),
+        weight=2,
+        p_black=0.0,
         conditions={"hip fracture": 2, "head injury (TBI)": 1, "lacerations": 1},
         responders=[],
-        phrase="an elderly person who fell down stairs", hazard="they hit their head and are not making sense",
-        hazard_mild="they cannot get up"),
+        phrase="an elderly person who fell down stairs",
+        hazard="they hit their head and are not making sense",
+        hazard_mild="they cannot get up",
+    ),
     "assault": dict(
-        victims=(1, 2), weight=1, p_black=0.0,
+        victims=(1, 2),
+        weight=1,
+        p_black=0.0,
         conditions={"stab wound": 2, "lacerations": 2, "head injury (TBI)": 1},
         responders=["scene_control"],
-        phrase="a fight with a person stabbed", hazard="there is a lot of blood and the attacker may be nearby",
-        hazard_mild="the victim is bleeding but talking"),
+        phrase="a fight with a person stabbed",
+        hazard="there is a lot of blood and the attacker may be nearby",
+        hazard_mild="the victim is bleeding but talking",
+    ),
     "pediatric_emergency": dict(
-        victims=(1, 1), weight=1, p_black=0.0,
+        victims=(1, 1),
+        weight=1,
+        p_black=0.0,
         conditions={"pediatric respiratory distress": 1},
         responders=[],
-        phrase="a child having trouble breathing", hazard="the child's lips look blue",
-        hazard_mild="the child is breathing fast but can talk"),
+        phrase="a child having trouble breathing",
+        hazard="the child's lips look blue",
+        hazard_mild="the child is breathing fast but can talk",
+    ),
 }
 
 # Caller-report noise. Documented assumptions, not tuned to any result:
@@ -146,7 +193,7 @@ CLUSTER_VICTIMS = {"multi_vehicle_collision": (5, 8), "building_fire": (4, 7), "
 
 # Fixed infrastructure. Capabilities differ on purpose so that some patients
 # can only go to one hospital, which creates the contention the agents resolve.
-HOSPITALS = [
+HOSPITALS: list[Row] = [
     dict(id="H1", name="Riverside General Hospital", x=6.0, y=13.5, trauma_level=1,
          capabilities=["trauma", "burns", "neuro", "cardiac", "general"],
          er_capacity=14, icu_beds=6, critical_reserve=2),
@@ -158,13 +205,13 @@ HOSPITALS = [
          er_capacity=8, icu_beds=2, critical_reserve=1),
 ]
 
-STATIONS = [
+STATIONS: list[Row] = [
     dict(id="S1", name="Station 1 (North)", x=4.0, y=17.0),
     dict(id="S2", name="Station 2 (Central)", x=10.0, y=9.0),
     dict(id="S3", name="Station 3 (South-East)", x=16.0, y=5.0),
 ]
 
-RESPONDER_TEAMS = [
+RESPONDER_TEAMS: list[Row] = [
     dict(id="FR-ENG1", type="fire_engine", base="S1", capabilities=["fire_suppression", "extrication"]),
     dict(id="FR-ENG2", type="fire_engine", base="S3", capabilities=["fire_suppression", "extrication"]),
     dict(id="FR-RES1", type="rescue_squad", base="S2", capabilities=["heavy_rescue", "extrication"]),
@@ -205,20 +252,20 @@ STREAMS = ["hospitals", "staff", "ambulances", "responders", "incidents", "clust
            "reports", "cluster-reports"]
 
 
-def weighted_choice(rng, weights):
+def weighted_choice(rng: random.Random, weights: Mapping[str, float]) -> str:
     keys = list(weights)
     return rng.choices(keys, weights=[weights[k] for k in keys])[0]
 
 
-def specialties(h):
+def specialties(h: Row) -> list[str]:
     return [c for c in h["capabilities"] if c != "general"]
 
 
-def nurse_pool(h):
+def nurse_pool(h: Row) -> list[str]:
     return sorted({NURSE_SKILL_FOR[c] for c in specialties(h)} | {"icu"})
 
 
-def make_hospitals(rng, cfg):
+def make_hospitals(rng: random.Random, cfg: Row) -> list[Row]:
     out = []
     lo, hi = cfg["occupancy"]
     for h in HOSPITALS:
@@ -231,13 +278,13 @@ def make_hospitals(rng, cfg):
     return out
 
 
-def make_staff(rng, cfg):
+def make_staff(rng: random.Random, cfg: Row) -> list[Row]:
     """Draw the full roster, then keep the first n per site.
 
     Specialties are dealt round-robin over the first two doctors, so even a
     two-doctor ER covers every capability its hospital offers.
     """
-    roster = []
+    roster: list[Row] = []
     for h in HOSPITALS:
         spec = specialties(h)
         for i in range(ROSTER_MAX["doctors"]):
@@ -271,7 +318,7 @@ def make_staff(rng, cfg):
     return out
 
 
-def make_ambulances(rng, cfg):
+def make_ambulances(rng: random.Random, cfg: Row) -> list[Row]:
     ambs = []
     n = 0
     for st in STATIONS:
@@ -294,7 +341,7 @@ def make_ambulances(rng, cfg):
     return ambs
 
 
-def make_responders(rng):
+def make_responders(rng: random.Random) -> list[Row]:
     teams = []
     bases = {s["id"]: s for s in STATIONS}
     for t in RESPONDER_TEAMS:
@@ -304,7 +351,7 @@ def make_responders(rng):
     return teams
 
 
-def make_victims(rng, spec):
+def make_victims(rng: random.Random, spec: Row) -> list[Row]:
     victims = []
     for _ in range(rng.randint(*spec["victims"])):
         cond = weighted_choice(rng, spec["conditions"])
@@ -329,7 +376,9 @@ def make_victims(rng, spec):
     return victims
 
 
-def incident_point(rng, centre=None, spread=1.5):
+def incident_point(
+    rng: random.Random, centre: tuple[float, float] | None = None, spread: float = 1.5
+) -> tuple[float, float]:
     if centre is None:
         return round(rng.uniform(1, 19), 1), round(rng.uniform(1, 19), 1)
     x = min(19.5, max(0.5, rng.gauss(centre[0], spread)))
@@ -337,7 +386,7 @@ def incident_point(rng, centre=None, spread=1.5):
     return round(x, 1), round(y, 1)
 
 
-def caller_hazard(report_rng, spec, worst_triage):
+def caller_hazard(report_rng: random.Random, spec: Row, worst_triage: str) -> str:
     """Picks the caller's severity wording for one incident.
 
     Always takes exactly one draw from ``report_rng``, whatever the triage, so
@@ -359,7 +408,10 @@ def caller_hazard(report_rng, spec, worst_triage):
     return spec["hazard"] if severe else spec["hazard_mild"]
 
 
-def build_incident(rng, report_rng, itype, t, point, spec=None):
+def build_incident(
+    rng: random.Random, report_rng: random.Random, itype: str, t: int,
+    point: tuple[float, float], spec: Row | None = None,
+) -> Row:
     spec = spec or INCIDENT_TYPES[itype]
     victims = make_victims(rng, spec)
     true_n = len(victims)
@@ -387,7 +439,7 @@ def build_incident(rng, report_rng, itype, t, point, spec=None):
         victims=victims)
 
 
-def make_incidents(streams, cfg):
+def make_incidents(streams: Mapping[str, random.Random], cfg: Row) -> list[Row]:
     rng = streams["incidents"]
     types = list(INCIDENT_TYPES)
     weights = [INCIDENT_TYPES[t]["weight"] for t in types]
@@ -427,7 +479,7 @@ def make_incidents(streams, cfg):
     return out
 
 
-def travel_rows(hospitals, incidents):
+def travel_rows(hospitals: Sequence[Row], incidents: Sequence[Row]) -> list[Row]:
     nodes = [(s["id"], "station", (s["x"], s["y"])) for s in STATIONS]
     nodes += [(h["id"], "hospital", (h["x"], h["y"])) for h in hospitals]
     nodes += [(i["incident_id"], "incident", (i["x"], i["y"])) for i in incidents]
@@ -444,18 +496,18 @@ def travel_rows(hospitals, incidents):
     return rows
 
 
-def write_json(path, obj):
+def write_json(path: Path, obj: Any) -> None:
     path.write_text(json.dumps(obj, indent=2) + "\n")
 
 
-def write_csv(path, rows):
+def write_csv(path: Path, rows: Sequence[Row]) -> None:
     with path.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else [], lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
 
 
-def cluster_contention(incidents, ambulances):
+def cluster_contention(incidents: Sequence[Row], ambulances: Sequence[Row]) -> Row | None:
     """Patients in the cluster versus what one wave of in-service units can carry."""
     cluster = [i for i in incidents if i["mci_cluster"]]
     if not cluster:
@@ -473,10 +525,13 @@ def cluster_contention(incidents, ambulances):
         als_units=sum(a["type"] == "ALS" for a in in_service))
 
 
-def summarise(name, cfg, hospitals, ambulances, staff, responders, incidents):
+def summarise(
+    name: str, cfg: Row, hospitals: Sequence[Row], ambulances: Sequence[Row],
+    staff: Sequence[Row], responders: Sequence[Row], incidents: Sequence[Row],
+) -> Row:
     victims = [v for i in incidents for v in i["victims"]]
     by_triage = {lvl: sum(v["triage"] == lvl for v in victims) for lvl in TRIAGE_LEVELS}
-    by_cap = {}
+    by_cap: dict[str, int] = {}
     for v in victims:
         if v["triage"] != "BLACK":
             by_cap[v["required_capability"]] = by_cap.get(v["required_capability"], 0) + 1
@@ -502,12 +557,12 @@ def summarise(name, cfg, hospitals, ambulances, staff, responders, incidents):
     )
 
 
-def make_streams(seed):
+def make_streams(seed: int) -> dict[str, random.Random]:
     """One independent ``random.Random`` per entry of STREAMS, seeded "<seed>-<name>"."""
     return {k: random.Random(f"{seed}-{k}") for k in STREAMS}
 
 
-def generate_scenario(name, seed, out_dir):
+def generate_scenario(name: str, seed: int, out_dir: Path) -> Row:
     cfg = SCENARIOS[name]
     streams = make_streams(seed)
     hospitals = make_hospitals(streams["hospitals"], cfg)
@@ -539,7 +594,7 @@ def generate_scenario(name, seed, out_dir):
     return summary
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
     ap.add_argument("--scenario", choices=list(SCENARIOS), action="append",

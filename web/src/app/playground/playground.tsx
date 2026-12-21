@@ -2,16 +2,17 @@
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ApiError, backendName, CONDITION_NAMES, type Decision, decide, listCalls, listRuns } from "@/lib/api";
+import { ApiError, backendName, CONDITION_NAMES, catalogueQuery, type Decision, decide, listCalls, listRuns } from "@/lib/api";
 import { agentName } from "@/lib/events";
 
-const MODELS = ["gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano"];
 const DEFAULT_RUN = "surge-full-llm-assist-gpt-4.1-mini-s1004-r0";
 
 export function Playground() {
   const [runId, setRunId] = useState(DEFAULT_RUN);
   const [seq, setSeq] = useState<number | null>(null);
-  const [model, setModel] = useState(MODELS[0]);
+  const [picked, setModel] = useState<string | null>(null);
+  const models = useQuery(catalogueQuery).data?.models ?? [];
+  const model = picked ?? models[0] ?? "";
   const [key, setKey] = useState("");
 
   const runs = useQuery({
@@ -86,12 +87,12 @@ export function Playground() {
           <label className="field">
             <span>Model</span>
             <select value={model} onChange={(e) => setModel(e.target.value)}>
-              {MODELS.map((m) => (
+              {models.map((m) => (
                 <option key={m}>{m}</option>
               ))}
             </select>
           </label>
-          <button type="submit" className="btn btn--primary" disabled={ask.isPending || chosen == null || !key}>
+          <button type="submit" className="btn btn--primary" disabled={ask.isPending || chosen == null || !key || !model}>
             {ask.isPending ? "Asking" : "Ask the agent"}
           </button>
         </div>
@@ -131,12 +132,17 @@ function Compare({ d }: { d: Decision }) {
 
   return (
     <section className="panels compare" aria-label="Recorded answer and your answer">
+      <p className="compare__key">
+        Lines marked <span className="measured">−</span> appear only in the recorded answer, lines marked{" "}
+        <span className="measured">+</span> only in yours.
+      </p>
       <div className="compare__col">
         <h2 className="panel__title">Recorded, {backendName(d.recorded.backend)}</h2>
         <p className="measured compare__meta">{meta(d.recorded)}</p>
         <pre className="code">
           {rec.map((line, i) => (
             <span key={i} className={inYours.has(line) ? undefined : "row--minus"}>
+              <span className="diff-mark">{inYours.has(line) ? " " : "−"}</span>
               {line}
               {"\n"}
             </span>
@@ -149,6 +155,7 @@ function Compare({ d }: { d: Decision }) {
         <pre className="code">
           {yours.map((line, i) => (
             <span key={i} className={inRec.has(line) ? undefined : "row--plus"}>
+              <span className="diff-mark">{inRec.has(line) ? " " : "+"}</span>
               {line}
               {"\n"}
             </span>

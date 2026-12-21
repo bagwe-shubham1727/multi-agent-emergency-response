@@ -3,13 +3,10 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { backendName, CONDITION_NAMES, fmt, listRuns } from "@/lib/api";
+import { backendName, CONDITION_NAMES, catalogueQuery, fmt, listRuns, SCENARIO_NAMES } from "@/lib/api";
 
-const FILTERS = [
-  { key: "scenario", label: "Scenario", options: ["normal", "surge", "constrained"] },
-  { key: "condition", label: "Condition", options: Object.keys(CONDITION_NAMES) },
-  { key: "backend", label: "Decided by", options: ["offline", "llm-gpt-4.1-mini", "llm-assist-gpt-4.1-mini"] },
-] as const;
+// Recorded backends are a fact of the committed results, not something the API accepts, so they stay here.
+const BACKENDS = ["offline", "llm-gpt-4.1-mini", "llm-assist-gpt-4.1-mini"];
 
 const COLUMNS = ["Run", "Condition", "Decided by", "Survival", "RED in window", "Response", "Replay"];
 
@@ -23,6 +20,12 @@ export function RunsTable() {
     backend: params.get("backend") ?? undefined,
   };
   const runs = useQuery({ queryKey: ["runs", filters], queryFn: () => listRuns(filters) });
+  const catalogue = useQuery(catalogueQuery).data;
+  const filterDefs = [
+    { key: "scenario", label: "Scenario", options: catalogue?.scenarios ?? [], name: (o: string) => SCENARIO_NAMES[o] ?? o },
+    { key: "condition", label: "Condition", options: catalogue?.conditions ?? [], name: (o: string) => CONDITION_NAMES[o] ?? o },
+    { key: "backend", label: "Decided by", options: BACKENDS, name: backendName },
+  ] as const;
 
   function setFilter(key: string, value: string) {
     const next = new URLSearchParams(params);
@@ -34,14 +37,14 @@ export function RunsTable() {
   return (
     <>
       <div className="filters" role="group" aria-label="Filter runs">
-        {FILTERS.map((f) => (
+        {filterDefs.map((f) => (
           <label key={f.key} className="field">
             <span>{f.label}</span>
             <select value={filters[f.key] ?? ""} onChange={(e) => setFilter(f.key, e.target.value)}>
               <option value="">All</option>
               {f.options.map((o) => (
                 <option key={o} value={o}>
-                  {f.key === "condition" ? CONDITION_NAMES[o] : f.key === "backend" ? backendName(o) : o}
+                  {f.name(o)}
                 </option>
               ))}
             </select>

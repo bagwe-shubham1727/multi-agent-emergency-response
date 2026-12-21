@@ -10,7 +10,7 @@ export default function RunsPage() {
       <div className="app__head">
         <h1 className="app__title">Recorded runs</h1>
         <p className="app__sub">
-          The evaluation grid: 441 rule-policy runs and 40 GPT-4.1 mini runs. Runs with an event log can be replayed.
+          The evaluation grid: rule-policy runs and GPT-4.1 mini runs. Runs with an event log can be replayed.
         </p>
       </div>
       <Suspense fallback={<RunsTableSkeleton />}>

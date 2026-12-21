@@ -24,11 +24,15 @@ from server.store import RunStore
 ROOTS = (Path("results/runs"), Path("results_llm/runs"))
 
 
-def upload(path: Path, pathname: str, token: str) -> str:
-    """Uploads one event log with the Vercel CLI and returns its public URL."""
+def upload(path: Path, pathname: str) -> str:
+    """Uploads one event log with the Vercel CLI and returns its public URL.
+
+    The CLI reads ``BLOB_READ_WRITE_TOKEN`` from the inherited environment, so the token never
+    appears on a command line (where ``ps`` would show it).
+    """
     proc = subprocess.run(
         ["npx", "vercel", "blob", "put", str(path), "--pathname", pathname, "--access", "public",
-         "--content-type", "application/x-ndjson", "--force", "--rw-token", token],
+         "--content-type", "application/x-ndjson", "--force"],
         capture_output=True, text=True, check=True,
     )
     out = proc.stdout + proc.stderr  # the CLI prints its "Success! <url>" line on stderr
@@ -47,9 +51,8 @@ def main() -> None:
     if not files:
         raise SystemExit("no metrics.json under results/runs or results_llm/runs; run from the repo root")
     store = RunStore(os.environ.get("DATABASE_URL", ""))
-    token = os.environ.get("BLOB_READ_WRITE_TOKEN", "")
     if not args.dry_run:
-        if not (store.url and token):
+        if not (store.url and os.environ.get("BLOB_READ_WRITE_TOKEN")):
             raise SystemExit("DATABASE_URL and BLOB_READ_WRITE_TOKEN must be set (see the docstring)")
         store.migrate()
 
@@ -60,7 +63,7 @@ def main() -> None:
         rid = run_id(result.spec, label)
         events_url = None if args.dry_run else (store.get(rid) or {}).get("events_url")
         if result.log_path is not None and events_url is None:
-            events_url = "(upload)" if args.dry_run else upload(result.log_path, f"events/{rid}.jsonl", token)
+            events_url = "(upload)" if args.dry_run else upload(result.log_path, f"events/{rid}.jsonl")
             uploaded += 1
         row = {"run_id": rid, "scenario": result.spec.scenario, "condition": result.spec.condition.value,
                "backend": label, "seed": result.spec.seed, "repeat": result.spec.repeat, "source": "recorded",

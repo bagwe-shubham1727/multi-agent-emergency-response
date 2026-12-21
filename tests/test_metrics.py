@@ -48,7 +48,6 @@ from emergency_sim.domain.log_records import (
 from emergency_sim.domain.messages import (
     ALLOCATION_AGENT,
     DISPATCH_AGENT,
-    AdmitAction,
     AssessAction,
     CommitAction,
     ConditionalAdmitAction,
@@ -375,13 +374,13 @@ def test_float_competition_without_scenario_matches_role_and_skill() -> None:
 def test_empty_run_gives_zeros_and_nones() -> None:
     metrics = compute_metrics(f.empty_outcomes(), [])
     assert metrics.patients_total == 0
-    assert metrics.served_rate == 0.0
+    assert metrics.served_rate is None  # undefined with no patients, not 0
     assert metrics.red_in_window_rate is None
     assert metrics.response_time_mean_min is None
     assert metrics.response_time_p90_min is None
-    assert metrics.survival_weighted_score == 0.0
-    assert metrics.ambulance_utilisation == 0.0
-    assert metrics.er_utilisation == 0.0
+    assert metrics.survival_weighted_score is None
+    assert metrics.ambulance_utilisation is None
+    assert metrics.er_utilisation is None
     assert metrics.conflicts == 0
     assert sum(metrics.resolutions.values()) == 0
 
@@ -423,3 +422,28 @@ def test_kpis_at_is_monotone_in_t() -> None:
     assert snapshots[-1].served == final.victims_served
     assert snapshots[-1].red_in_window == final.red_in_window
     assert snapshots[-1].conflicts == final.conflicts
+
+
+def test_eligibility_matches_the_engine_staff_rule() -> None:
+    # N-OFF {emergency, trauma} is off shift: the engine picks nurses by "emergency" only, which N-ON covers,
+    # so it never takes her even for a trauma patient. D-OFF is the only trauma doctor (held over); D-OFF2 is not.
+    from emergency_sim.engine import care
+    from emergency_sim.engine.observe import build_public_view
+    from emergency_sim.engine.state import from_scenario
+    from emergency_sim.evaluation.metrics import is_eligible
+
+    scenario = f.make_scenario(hospitals=[f.hospital("H1")], staff=[
+        f.nurse("N-ON", "H1", ("emergency", "icu")), f.nurse("N-OFF", "H1", ("emergency", "trauma"), shift_end=0),
+        f.doctor("D-ON", "H1", ("emergency",)), f.doctor("D-OFF", "H1", ("emergency", "trauma"), shift_end=0),
+        f.doctor("D-OFF2", "H1", ("emergency",), shift_end=0),
+    ])
+    state = from_scenario(scenario)
+    picked = {
+        member.staff_id
+        for capability in Capability
+        for select in (care.select_nurse, care.select_doctor)
+        if (member := select(state, "H1", capability, 1.0)) is not None
+    }
+    hospital = build_public_view(state, 1.0).hospitals[0]
+    eligible = {s.staff_id for s in hospital.staff if is_eligible(s, hospital.staff)}
+    assert eligible == picked == {"N-ON", "D-ON", "D-OFF"}

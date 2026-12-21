@@ -245,7 +245,9 @@ def test_public_view_has_no_hidden_truth_fields() -> None:
     assert not _field_names(views.DecisionPoint) & HIDDEN_KEYS
 
 
-@pytest.mark.parametrize("model", [agent_io.AssessmentInput, agent_io.DispatchInput, agent_io.HospitalInput, agent_io.AllocationInput])
+@pytest.mark.parametrize(
+    "model", [agent_io.AssessmentInput, agent_io.DispatchInput, agent_io.HospitalInput, agent_io.AllocationInput]
+)
 def test_agent_inputs_have_no_hidden_truth_fields(model: type[AgentIOModel]) -> None:
     assert not _field_names(model) & HIDDEN_KEYS
 
@@ -302,7 +304,8 @@ def test_agent_decision_is_frozen() -> None:
 def test_domain_import_does_not_load_sdk_or_ui_libraries() -> None:
     code = (
         "import sys\n"
-        "import emergency_sim.domain.ports, emergency_sim.domain.params, emergency_sim.eventlog, emergency_sim.scenarios\n"
+        "import emergency_sim.domain.ports, emergency_sim.domain.params\n"
+        "import emergency_sim.eventlog, emergency_sim.scenarios\n"
         "bad = sorted(m for m in ('agents', 'openai', 'streamlit', 'plotly', 'pandas') if m in sys.modules)\n"
         "print(','.join(bad))\n"
     )

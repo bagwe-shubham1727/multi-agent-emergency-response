@@ -37,18 +37,16 @@ from emergency_sim.control.needs import (
     unit_victims,
 )
 from emergency_sim.control.observations import DeteriorationLog, assessment_input
-from emergency_sim.domain.public_rules import effective_capabilities
 from emergency_sim.domain.actions import Action, AssignTransport, DispatchUnit
 from emergency_sim.domain.agent_io import IncidentNeed, PriorityReport
 from emergency_sim.domain.enums import (
     AmbulanceType,
     IncidentStatus,
-    Triage,
     UnitClass,
     UnitStatus,
-    VictimStatus,
 )
 from emergency_sim.domain.ports import EnginePort
+from emergency_sim.domain.public_rules import effective_capabilities, non_red_waiting
 from emergency_sim.domain.views import (
     DecisionPoint,
     HospitalView,
@@ -296,10 +294,10 @@ class _IncidentDispatcher:
         for cap in need.responder_caps_missing:
             if cap in covered:
                 continue
-            team = nearest_unit(
-                self._free, incident.x, incident.y,
-                lambda u, c=cap: u.unit_class is UnitClass.RESPONDER and c in u.capabilities,
-            )
+            def is_team(u: UnitView, c: str = cap) -> bool:
+                return u.unit_class is UnitClass.RESPONDER and c in u.capabilities
+
+            team = nearest_unit(self._free, incident.x, incident.y, is_team)
             if team is not None and self._dispatch(team, incident):
                 covered = effective_capabilities(covered | set(team.capabilities))
 
@@ -344,10 +342,7 @@ class _IncidentDispatcher:
                 break
             if self._dispatch(unit, incident):
                 seats += unit.seats
-        non_red = sum(
-            v.status is VictimStatus.WAITING and v.triage is not Triage.RED
-            for v in incident.victims
-        )
+        non_red = non_red_waiting(need)
         bls_seats = 0  # a BLS cannot carry RED, so BLS seats only cover the non-RED patients
         while seats < need.est_patients_remaining:
             accept = is_ambulance if bls_seats < non_red else is_als

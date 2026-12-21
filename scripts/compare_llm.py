@@ -62,6 +62,8 @@ def main() -> None:
                 # Runs where a metric is undefined (None) are skipped for that metric.
                 diffs = [cells[treat][s][metric] - cells[base][s][metric] for s in seeds
                          if cells[treat][s][metric] is not None and cells[base][s][metric] is not None]
+                if not diffs:  # undefined in every pair, e.g. no RED patient on any seed
+                    continue
                 sign = 1 if metric in HIGHER_IS_BETTER else -1
                 wins = sum(d * sign > TIE for d in diffs)
                 losses = sum(d * sign < -TIE for d in diffs)

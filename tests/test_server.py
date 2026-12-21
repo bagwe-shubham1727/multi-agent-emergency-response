@@ -5,45 +5,20 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+import server.api as api
 import server.main as main
 from server.main import app
-from server.store import RateLimiter, get_limiter, get_store
-
-
-class FakeStore:
-    def __init__(self) -> None:
-        self.rows: dict[str, dict[str, Any]] = {}
-        self.list_args: dict[str, Any] = {}
-
-    def get(self, run_id: str) -> dict[str, Any] | None:
-        return self.rows.get(run_id)
-
-    def list(self, **kwargs: Any) -> list[dict[str, Any]]:
-        self.list_args = kwargs
-        return list(self.rows.values())
-
-    def save(self, row: dict[str, Any], *, overwrite: bool = False) -> None:
-        self.rows.setdefault(row["run_id"], {**row, "created_at": datetime.now(UTC)})
-
-
-class FakeLimiter:
-    limit = 1
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def allow(self, key: str, limit: int | None = None) -> bool:
-        if key.startswith("read:"):  # reads have their own looser limit, tested separately
-            return True
-        self.calls += 1
-        return self.calls <= self.limit
+from server.store import LimiterUnavailable, RateLimiter, get_limiter, get_store
+from tests.server_fakes import (
+    FakeLimiter,
+    FakeStore,
+)
 
 
 @pytest.fixture
@@ -98,7 +73,7 @@ def test_live_run_is_cached_and_not_rate_limited_on_repeat(deps: Any, monkeypatc
     def boom(*_: Any, **__: Any) -> None:
         raise AssertionError("cached run was recomputed")
 
-    monkeypatch.setattr(main, "run_simulation", boom)
+    monkeypatch.setattr(api, "run_simulation", boom)
     again = client.post("/api/runs", json=RUN)
     assert again.status_code == 200 and again.json() == first
     assert limiter.calls == 1
@@ -115,7 +90,10 @@ def test_list_and_get_runs(deps: Any) -> None:
     client.post("/api/runs", json=RUN)
     rows = client.get("/api/runs", params={"scenario": "normal", "condition": "b0"}).json()
     assert [r["run_id"] for r in rows] == ["normal-b0-offline-s7380-r0"]
-    assert store.list_args == {"scenario": "normal", "condition": "b0", "backend": None, "limit": 100}
+    assert store.list_args == {"scenario": "normal", "condition": "b0", "backend": None, "source": None, "limit": 100}
+    client.get("/api/runs", params={"source": "recorded"})
+    assert store.list_args["source"] == "recorded"
+    assert client.get("/api/runs", params={"source": "other"}).status_code == 422
     assert client.get("/api/runs/normal-b0-offline-s7380-r0").json()["backend"] == "offline"
     assert client.get("/api/runs/nope").status_code == 404
     assert client.get("/api/runs", params={"limit": 501}).status_code == 422
@@ -142,8 +120,8 @@ def test_rate_limiter_counts_per_window(monkeypatch: pytest.MonkeyPatch) -> None
         counts[json[0][1]] = counts.get(json[0][1], 0) + 1
         return Res(counts[json[0][1]])
 
-    monkeypatch.setattr("server.store.httpx.post", fake_post)
     limiter = RateLimiter("https://kv.example/", "t", limit=2)
+    monkeypatch.setattr(limiter._http, "post", fake_post)
     assert [limiter.allow("a"), limiter.allow("a"), limiter.allow("a"), limiter.allow("b")] == [True, True, False, True]
 
 
@@ -224,3 +202,151 @@ def test_reads_have_their_own_per_ip_limit() -> None:
         assert client.get("/api/health").status_code == 200  # health and the catalogue stay open
     finally:
         app.dependency_overrides.clear()
+
+
+def test_deep_health_check_reports_each_dependency() -> None:
+    class Up:
+        def ping(self) -> None: ...
+
+    class Down:
+        def ping(self) -> None:
+            raise OSError("connection refused")
+
+    app.dependency_overrides[get_store] = Up
+    app.dependency_overrides[get_limiter] = Down
+    try:
+        res = client.get("/api/health", params={"deep": 1})
+        assert res.status_code == 503
+        assert res.json() == {"status": "degraded", "checks": {"database": "ok", "limiter": "error"}}
+        app.dependency_overrides[get_limiter] = Up
+        assert client.get("/api/health?deep=1").json()["status"] == "ok"
+        assert client.get("/api/health").json() == {"status": "ok"}  # shallow check touches nothing
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_every_request_logs_one_structured_line(deps: Any) -> None:
+    import json
+    import logging
+
+    lines: list[str] = []
+    handler = logging.Handler()
+    handler.emit = lambda record: lines.append(record.getMessage())  # type: ignore[method-assign]
+    main.access_log.addHandler(handler)
+    try:
+        client.get("/api/runs/nope")
+    finally:
+        main.access_log.removeHandler(handler)
+    [line] = lines
+    entry = json.loads(line)
+    assert entry["route"] == "/api/runs/{run_id}" and entry["status"] == 404 and entry["method"] == "GET"
+    assert entry["duration_ms"] >= 0
+
+
+def test_post_cache_hits_and_playground_count_as_reads() -> None:
+    class ReadLimiter:
+        limit = 10
+
+        def __init__(self) -> None:
+            self.reads = 0
+
+        def allow(self, key: str, limit: int | None = None) -> bool:
+            if key.startswith("read:"):
+                self.reads += 1
+                return self.reads <= 2
+            return True
+
+    store, limiter = FakeStore(), ReadLimiter()
+    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_limiter] = lambda: limiter
+    try:
+        assert client.post("/api/runs", json={**RUN, "scenario": "mars"}).status_code == 422  # read 1
+        assert client.post("/api/runs", json={**RUN, "scenario": "mars"}).status_code == 422  # read 2
+        assert client.post("/api/runs", json=RUN).status_code == 429  # a cached POST is a read too
+        assert client.post("/api/playground/decide", json={"run_id": "x", "seq": 0}).status_code == 429
+    finally:
+        app.dependency_overrides.clear()
+
+
+# --------------------------------------------------------------------------- dependency outages (graceful degradation)
+
+
+class BrokenLimiter:
+    limit = 10
+
+    def allow(self, key: str, limit: int | None = None) -> bool:
+        raise LimiterUnavailable("ConnectTimeout")
+
+
+class BrokenStore:
+    def _down(self, *_: Any, **__: Any) -> Any:
+        import psycopg
+
+        raise psycopg.OperationalError("connection to server failed")
+
+    get = list = save = _down
+
+
+def outage(store: Any, limiter: Any) -> None:
+    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_limiter] = lambda: limiter
+
+
+@pytest.fixture
+def restore() -> Any:
+    yield
+    app.dependency_overrides.clear()
+
+
+def test_limiter_down_reads_fail_open(restore: None) -> None:
+    store = FakeStore()
+    outage(store, BrokenLimiter())
+    assert client.get("/api/runs").status_code == 200
+
+
+def test_limiter_down_new_runs_get_503(restore: None) -> None:
+    outage(FakeStore(), BrokenLimiter())
+    res = client.post("/api/runs", json=RUN)
+    assert res.status_code == 503 and res.headers["retry-after"] == "30"
+
+
+def test_limiter_down_playground_gets_503(restore: None) -> None:
+    store = FakeStore()
+    store.rows["x"] = {"run_id": "x"}
+    outage(store, BrokenLimiter())
+    res = client.post("/api/playground/decide", json={"run_id": "x", "seq": 0},
+                      headers={"X-OpenAI-Key": "sk-" + "a" * 40})
+    assert res.status_code == 503 and res.headers["retry-after"] == "30"
+
+
+def test_store_down_cache_lookup_is_a_miss(restore: None) -> None:
+    outage(BrokenStore(), FakeLimiter())
+    res = client.post("/api/runs", json=RUN)  # computed without Postgres; the failed cache write is only logged
+    assert res.status_code == 200 and res.json()["run_id"] == "normal-b0-offline-s7380-r0"
+
+
+def test_store_down_reads_and_playground_get_503(restore: None) -> None:
+    outage(BrokenStore(), FakeLimiter())
+    for res in (client.get("/api/runs"), client.get("/api/runs/x"), client.get("/api/playground/runs/x/calls"),
+                client.post("/api/playground/decide", json={"run_id": "x", "seq": 0},
+                            headers={"X-OpenAI-Key": "sk-" + "a" * 40})):
+        assert res.status_code == 503 and res.headers["retry-after"] == "30", res.text
+
+
+def test_rate_limiter_errors_become_limiter_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    limiter = RateLimiter("https://kv.example", "t", limit=2)
+    request = httpx.Request("POST", "https://kv.example/pipeline")
+    replies = [httpx.Response(200, json=[{"error": "WRONGTYPE"}], request=request),
+               httpx.Response(502, request=request)]
+
+    def post(*_: Any, **__: Any) -> httpx.Response:
+        if not replies:
+            raise httpx.ConnectTimeout("timed out")
+        return replies.pop(0)
+
+    monkeypatch.setattr(limiter._http, "post", post)
+    for _ in range(3):
+        with pytest.raises(LimiterUnavailable):
+            limiter.allow("a")

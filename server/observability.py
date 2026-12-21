@@ -5,18 +5,27 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any
 
 import sentry_sdk
 from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
+from sentry_sdk.types import Event, Hint
 
 OPENAI_KEY = re.compile(r"sk-[A-Za-z0-9_\-]{20,}")
 URL_USERINFO = re.compile(r"(\w+://)[^/\s:@\"]+:[^/\s@\"]+@")
-SECRET_ENV = ("DATABASE_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL", "KV_REST_API_TOKEN", "KV_REST_API_READ_ONLY_TOKEN",
-              "KV_URL", "REDIS_URL", "BLOB_READ_WRITE_TOKEN", "SENTRY_DSN")
+SECRET_ENV = (
+    "DATABASE_URL",
+    "DATABASE_URL_UNPOOLED",
+    "POSTGRES_URL",
+    "KV_REST_API_TOKEN",
+    "KV_REST_API_READ_ONLY_TOKEN",
+    "KV_URL",
+    "REDIS_URL",
+    "BLOB_READ_WRITE_TOKEN",
+    "SENTRY_DSN",
+)
 
 
-def redact_keys(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
+def redact_keys(event: Event, _hint: Hint | None = None) -> Event:
     """Last line of defence: no visitor key, store credential or URL password leaves in an event."""
     text = json.dumps(event, default=str)
     clean = OPENAI_KEY.sub("[redacted openai key]", text)
@@ -38,7 +47,9 @@ def init() -> bool:
         send_default_pii=False,
         include_local_variables=False,  # frame locals can hold the DB URL or a visitor's key
         traces_sample_rate=0.1,
-        event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "x-openai-key", "x_openai_key", "conninfo", "dsn", "url"]),
+        event_scrubber=EventScrubber(
+            denylist=[*DEFAULT_DENYLIST, "x-openai-key", "x_openai_key", "conninfo", "dsn", "url"]
+        ),
         before_send=redact_keys,
         before_send_transaction=redact_keys,
     )

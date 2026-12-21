@@ -32,7 +32,6 @@ from emergency_sim.domain.agent_io import (
     DispatchOutput,
     HospitalInput,
     HospitalOutput,
-    IncidentNeed,
     PriorityReport,
 )
 from emergency_sim.domain.base import AgentIOModel
@@ -43,8 +42,8 @@ from emergency_sim.domain.enums import (
     UnitStatus,
 )
 from emergency_sim.domain.log_records import FallbackNote
+from emergency_sim.domain.public_rules import NURSE_SKILL, doctor_skill, non_red_waiting
 from emergency_sim.policies.allocation import DECLINE_OPTION_ID, granted_staff
-from emergency_sim.policies.estimates import NURSE_SKILL, doctor_skill_for
 from emergency_sim.policies.params import PolicyParams
 
 URGENCY_MIN = 0
@@ -229,7 +228,7 @@ def _counter_skill_ok(response: AdmissionResponse, request: AdmissionRequest) ->
     """
     match response.counter_condition:
         case CounterCondition.FLOAT_DOCTOR:
-            needed = {doctor_skill_for(v.required_capability) for v in request.victims}
+            needed = {doctor_skill(v.required_capability) for v in request.victims}
             return response.counter_skill in needed
         case CounterCondition.FLOAT_NURSE:
             return response.counter_skill in (None, NURSE_SKILL)
@@ -501,18 +500,6 @@ class _DispatchChecks:
         return None
 
 
-def non_red_waiting(need: IncidentNeed) -> int:
-    """Returns how many waiting patients at a triaged scene are not RED (a BLS can carry them).
-
-    Args:
-        need: The incident's need.
-
-    Returns:
-        ``est_patients_remaining - red_waiting``, never negative.
-    """
-    return max(0, need.est_patients_remaining - need.red_waiting)
-
-
 def _duplicate(ids: Sequence[str]) -> str | None:
     """Returns the first duplicated id, if any.
 
@@ -569,8 +556,9 @@ def validate_dispatch(
     checks = _DispatchChecks(inp, params)
     notes: list[FallbackNote] = []
     sections: dict[str, object] = {}
-    for name in DISPATCH_SECTIONS:
-        violation = getattr(checks, name)(output)
+    for name in DISPATCH_SECTIONS:  # orders first: later sections count the orders actually kept
+        checked = output if name == "orders" else output.model_copy(update={"orders": sections["orders"]})
+        violation = getattr(checks, name)(checked)
         if violation is None:
             sections[name] = getattr(output, name)
         else:

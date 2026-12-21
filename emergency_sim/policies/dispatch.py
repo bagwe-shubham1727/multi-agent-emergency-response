@@ -25,6 +25,7 @@ from emergency_sim.domain.agent_io import (
     UnitStatusView,
 )
 from emergency_sim.domain.enums import AmbulanceType, UnitClass, UnitStatus
+from emergency_sim.domain.public_rules import non_red_waiting
 from emergency_sim.policies.estimates import (
     UnitRank,
     eta_min,
@@ -129,7 +130,7 @@ def split_by_readiness(
 
 
 def transport_plans(inp: DispatchInput) -> list[TransportPlan]:
-    """Ranks capable hospitals for every loaded unit (free bed first, then ETA, id).
+    """Ranks capable hospitals for every loaded unit (beds for all first, then ETA, id).
 
     Args:
         inp: The dispatch payload.
@@ -142,7 +143,7 @@ def transport_plans(inp: DispatchInput) -> list[TransportPlan]:
     for unit in sorted(inp.loaded_units, key=lambda u: u.unit_id):
         ranks = rank_hospitals(inp.hospitals, unit)
         if ranks:
-            why = f"capable, free bed first then ETA; best {ranks[0].hospital_id} at {ranks[0].eta_min} min"
+            why = f"capable, beds for all first then ETA; best {ranks[0].hospital_id} at {ranks[0].eta_min} min"
         else:
             why = "no capable hospital on the board"
         plans.append(
@@ -167,10 +168,15 @@ def _pre_triage_capped(need: IncidentNeed, rnd: _Round, params: PolicyParams) ->
 
 
 def _als_gap(need: IncidentNeed, rnd: _Round, params: PolicyParams) -> int:
-    """Missing ALS units of an incident; none once the pre-triage cap is reached."""
+    """Missing ALS units of an incident; none once the pre-triage cap is reached.
+
+    A contested ALS may still be assigned to the incident by arbitration, so
+    it counts as one ALS already coming.
+    """
     if _pre_triage_capped(need, rnd, params):
         return 0
-    return max(0, need.als_needed - need.als_en_route - rnd.als_added[need.incident_id])
+    contested = 1 if need.incident_id in rnd.contested else 0
+    return max(0, need.als_needed - need.als_en_route - rnd.als_added[need.incident_id] - contested)
 
 
 def _nearest_free_als(inp: DispatchInput, need: IncidentNeed, rnd: _Round) -> UnitRank | None:
@@ -240,8 +246,6 @@ def _als_pass(inp: DispatchInput, needs: list[IncidentNeed], rnd: _Round, params
     if inp.allow_escalation:
         _flag_contentions(inp, needs, rnd, params)
     for need in needs:
-        if need.incident_id in rnd.contested:
-            continue
         while _als_gap(need, rnd, params) > 0 and (nearest := _nearest_free_als(inp, need, rnd)) is not None:
             why = f"ALS for suspected/known RED, urgency {need.urgency}, ETA {nearest.eta_min} min"
             rnd.order(nearest.unit_id, need.incident_id, why)
@@ -252,7 +256,7 @@ def _als_pass(inp: DispatchInput, needs: list[IncidentNeed], rnd: _Round, params
 def _seat_pool(inp: DispatchInput, need: IncidentNeed, rnd: _Round, als_allowed: bool) -> list[UnitRank]:
     """Free ambulances usable for seats: nearest BLS first, then ALS if allowed."""
     pool: list[UnitRank] = []
-    bls_useful = not need.triaged or need.est_patients_remaining > need.red_waiting
+    bls_useful = not need.triaged or non_red_waiting(need) > 0
     if bls_useful:
         pool += rnd.free(rank_units(inp, need.incident_id, AmbulanceType.BLS))
     if als_allowed:
@@ -278,8 +282,7 @@ def _seat_pass(
                 break
             # A BLS cannot carry RED: after triage, BLS seats only cover the non-RED patients.
             is_bls = rank.unit_type == AmbulanceType.BLS.value
-            non_red = need.est_patients_remaining - need.red_waiting
-            if is_bls and need.triaged and rnd.bls_seats_added[iid] >= non_red:
+            if is_bls and need.triaged and rnd.bls_seats_added[iid] >= non_red_waiting(need):
                 continue
             why = f"{rank.unit_type} for {short} unserved seat(s), ETA {rank.eta_min} min"
             rnd.order(rank.unit_id, iid, why)

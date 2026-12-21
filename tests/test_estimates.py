@@ -6,7 +6,7 @@ import math
 import pytest
 
 from emergency_sim import geo
-from emergency_sim.domain.params import SimParams
+from emergency_sim.domain import public_rules
 from emergency_sim.domain.enums import (
     AmbulanceType,
     Capability,
@@ -17,9 +17,10 @@ from emergency_sim.domain.enums import (
     UnitStatus,
     VictimStatus,
 )
+from emergency_sim.domain.params import SimParams
 from emergency_sim.policies import estimates
 from emergency_sim.policies.params import PolicyParams
-from tests.test_policies import (
+from tests.policy_builders import (
     make_ambulance,
     make_board,
     make_dispatch_input,
@@ -77,7 +78,14 @@ def test_utility_formula() -> None:
 
 @pytest.mark.parametrize(
     ("triage", "weight"),
-    [(Triage.RED, 3.0), ("SUSPECTED_RED", 3.0), (Triage.YELLOW, 2.0), ("UNKNOWN", 2.0), (Triage.GREEN, 1.0), (Triage.BLACK, 0.0)],
+    [
+        (Triage.RED, 3.0),
+        ("SUSPECTED_RED", 3.0),
+        (Triage.YELLOW, 2.0),
+        ("UNKNOWN", 2.0),
+        (Triage.GREEN, 1.0),
+        (Triage.BLACK, 0.0),
+    ],
 )
 def test_triage_weight(triage: estimates.TriageLike, weight: float) -> None:
     assert estimates.triage_weight(triage, PARAMS) == weight
@@ -124,12 +132,21 @@ def test_rank_responders() -> None:
 
 
 def test_rank_hospitals_free_bed_first_then_eta() -> None:
-    unit = make_loaded("AMB-01", 5.0, 5.0, [make_victim("V1", "YELLOW", "neuro", "head injury (TBI)", VictimStatus.LOADED)])
+    unit = make_loaded(
+        "AMB-01", 5.0, 5.0, [make_victim("V1", "YELLOW", "neuro", "head injury (TBI)", VictimStatus.LOADED)]
+    )
     board = [make_board("H3", 5.5, 5.0, ("neuro", "general"), free=0), make_board("H2", 9.0, 5.0, ("neuro",), free=1),
              make_board("H1", 7.0, 5.0, ("neuro",), free=3), make_board("H4", 5.0, 5.0, ("general",), free=9)]
     ranks = estimates.rank_hospitals(board, unit)
     assert [r.hospital_id for r in ranks] == ["H1", "H2", "H3"]
     assert ranks[0].eta_min == geo.travel_time((5.0, 5.0), (7.0, 5.0), "ambulance", False)
+
+
+def test_rank_hospitals_needs_a_bed_for_every_patient() -> None:
+    victims = [make_victim(f"V{i}", "YELLOW", "general", "lacerations", VictimStatus.LOADED) for i in (1, 2)]
+    unit = make_loaded("AMB-01", 5.0, 5.0, victims)
+    board = [make_board("H1", 7.0, 5.0, ("general",), free=1), make_board("H2", 9.0, 5.0, ("general",), free=5)]
+    assert [r.hospital_id for r in estimates.rank_hospitals(board, unit)] == ["H2", "H1"]
 
 
 def test_eligible_slots_holdover_rule() -> None:
@@ -158,5 +175,5 @@ def test_capacity_check_fields() -> None:
 
 
 def test_doctor_skill_for_general_is_emergency() -> None:
-    assert estimates.doctor_skill_for(Capability.GENERAL) == "emergency"
-    assert estimates.doctor_skill_for(Capability.PEDIATRIC) == "pediatric"
+    assert public_rules.doctor_skill(Capability.GENERAL) == "emergency"
+    assert public_rules.doctor_skill(Capability.PEDIATRIC) == "pediatric"

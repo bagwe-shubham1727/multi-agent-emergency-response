@@ -256,11 +256,25 @@ def test_checker_flags_forbidden_imports(module: str, source: str) -> None:
         ("emergency_sim.domain.views", "from .enums import Triage\nfrom pydantic import Field"),
         ("emergency_sim.scenarios", "from . import datagen\nfrom emergency_sim.domain.scenario import Scenario"),
         ("emergency_sim.engine.engine", "import heapq\nfrom .state import WorldState\nfrom emergency_sim import geo"),
-        ("emergency_sim.mas.backend", "from agents import Runner\nimport openai\nfrom emergency_sim.policies import dispatch"),
-        ("emergency_sim.control.greedy", "from emergency_sim.policies.estimates import eta_min\nfrom emergency_sim.domain.ports import EnginePort"),
-        ("emergency_sim.evaluation.runner", "from emergency_sim.engine.engine import Engine\nfrom emergency_sim.mas.backend import make_offline_backend\nimport pandas"),
+        (
+            "emergency_sim.mas.backend",
+            "from agents import Runner\nimport openai\nfrom emergency_sim.policies import dispatch",
+        ),
+        (
+            "emergency_sim.control.greedy",
+            "from emergency_sim.policies.estimates import eta_min\nfrom emergency_sim.domain.ports import EnginePort",
+        ),
+        (
+            "emergency_sim.evaluation.runner",
+            "from emergency_sim.engine.engine import Engine\n"
+            "from emergency_sim.mas.backend import make_offline_backend\nimport pandas",
+        ),
         ("emergency_sim.cli", "from emergency_sim.evaluation import runner"),
-        ("dashboard.app", "import streamlit as st\nimport plotly.express as px\nfrom dashboard import replay\nfrom emergency_sim.evaluation.metrics import kpis_at"),
+        (
+            "dashboard.app",
+            "import streamlit as st\nimport plotly.express as px\nfrom dashboard import replay\n"
+            "from emergency_sim.evaluation.metrics import kpis_at",
+        ),
     ],
 )
 def test_checker_allows_permitted_imports(module: str, source: str) -> None:
@@ -268,5 +282,7 @@ def test_checker_allows_permitted_imports(module: str, source: str) -> None:
 
 
 def test_relative_import_resolution_from_package_init() -> None:
-    imports = imported_modules("from . import state\nfrom ..domain import enums", "emergency_sim.engine", is_package=True)
+    imports = imported_modules(
+        "from . import state\nfrom ..domain import enums", "emergency_sim.engine", is_package=True
+    )
     assert [name for _, name in imports] == ["emergency_sim.engine", "emergency_sim.domain"]

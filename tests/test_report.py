@@ -119,6 +119,21 @@ def test_paired_direction_lower_is_better_for_other_metrics() -> None:
     assert conflicts["sign_test_p"] == pytest.approx(0.5)
 
 
+def test_paired_averages_repeats_so_each_seed_counts_once() -> None:
+    # 2 seeds x 3 LLM repeats; grid_specs copies B0 once per repeat.
+    results = []
+    for seed in (1, 2):
+        for repeat, served in enumerate((0.7, 0.8, 0.9)):
+            for condition, value in ((Condition.B0, 0.5), (Condition.FULL, served + seed / 100)):
+                spec = RunSpec("surge", seed, condition, "llm", "m", repeat)
+                results.append(RunResult(spec, f.zero_metrics(served_rate=value), None))
+    row = _row(report.paired_differences(results, pairs=((Condition.FULL, Condition.B0),)), metric="served_rate")
+    assert (row["n"], row["wins"], row["losses"]) == (2, 2, 0)
+    assert row["sign_test_p"] == pytest.approx(0.5)  # 6 of 6 repeats would give 0.031
+    assert (row["mean_treatment"], row["mean_baseline"]) == (pytest.approx(0.815), pytest.approx(0.5))
+    assert row["mean_diff"] == pytest.approx(row["mean_treatment"] - row["mean_baseline"])
+
+
 def test_paired_default_pairs_and_missing_conditions() -> None:
     paired = report.paired_differences(_paired_fixture())
     assert set(zip(paired["treatment"], paired["baseline"])) == {("full", "b0")}  # no B1 runs
@@ -194,3 +209,21 @@ def test_reaching_more_incidents_counts_as_a_win() -> None:
     paired = report.paired_differences(results, pairs=((Condition.FULL, Condition.B0),))
     reached = _row(paired, metric="incidents_reached")
     assert (reached["wins"], reached["losses"]) == (1, 0)
+
+
+def test_write_report_writes_every_file_atomically(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    written: list[str] = []
+    monkeypatch.setattr(report, "write_text_atomic", lambda path, text: written.append(path.name))
+    report.write_report(_paired_fixture(), tmp_path)
+    assert written == [report.SUMMARY_CSV, report.PAIRED_CSV, report.SUMMARY_MD]
+
+
+def test_load_results_skips_unreadable_files_only_when_asked(tmp_path: Path) -> None:
+    good = _result(Condition.B0, 1)
+    runner.write_result(good, runner.run_dir(tmp_path, good.spec, "offline"), "offline")
+    bad = runner.run_dir(tmp_path, RunSpec("surge", 2, Condition.B0), "offline") / runner.METRICS_FILE
+    bad.parent.mkdir(parents=True)
+    bad.write_text("{not json")
+    with pytest.raises(ValueError):
+        report.load_results(tmp_path)
+    assert [r.spec.seed for r in report.load_results(tmp_path, skip_unreadable=True)] == [1]

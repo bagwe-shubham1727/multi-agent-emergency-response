@@ -83,15 +83,17 @@ function Player({ data }: { data: ReplayData }) {
             max={data.horizon}
             step={1}
             value={Math.floor(t)}
+            aria-valuetext={`minute ${Math.floor(t)} of ${data.horizon}`}
             onChange={(e) => {
               setPlaying(false);
               setT(Number(e.target.value));
             }}
           />
         </label>
-        <output className="measured replay__clock">
+        {/* Not a live region: it changes up to 8 times a second during playback. The slider carries the value. */}
+        <span className="measured replay__clock">
           t {Math.floor(t).toString().padStart(3, "0")} / {data.horizon} min
-        </output>
+        </span>
         <div className="segmented" role="group" aria-label="Speed">
           {([1, 4] as const).map((s) => (
             <button key={s} type="button" className="segmented__btn" aria-pressed={speed === s} onClick={() => setSpeed(s)}>
@@ -169,7 +171,10 @@ function CityMap({ view, bounds }: { view: View; bounds: ReplayData["bounds"] })
       <figcaption className="map__legend">
         <span className="legend legend--incident">open incident</span>
         <span className="legend legend--cleared">cleared</span>
-        <span className="legend legend--unit">unit, busy</span>
+        <span className="legend legend--unit">ambulance, busy</span>
+        <span className="legend legend--responder">responder, busy</span>
+        <span className="legend legend--idle">idle unit</span>
+        <span className="legend legend--route">route to scene or hospital</span>
         <span className="legend legend--hospital">hospital, free beds</span>
       </figcaption>
     </figure>

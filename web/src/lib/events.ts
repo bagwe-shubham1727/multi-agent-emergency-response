@@ -29,10 +29,14 @@ export function parseEvents(text: string): Replay {
   let horizon = 180;
   for (const line of text.split("\n")) {
     if (!line) continue;
-    const ev = JSON.parse(line) as Raw;
-    if (ev.kind === "snapshot") views.push(ev.view as View);
-    else if (ev.kind === "run_start") horizon = (ev.scenario_data as { horizon_min: number }).horizon_min;
-    else if (ev.kind === "message") {
+    const ev: unknown = JSON.parse(line);
+    if (!isRaw(ev)) continue; // not an event record; skip rather than draw garbage
+    if (ev.kind === "snapshot") {
+      if (isView(ev.view)) views.push(ev.view);
+    } else if (ev.kind === "run_start") {
+      const h = (ev.scenario_data as { horizon_min?: unknown } | undefined)?.horizon_min;
+      if (typeof h === "number") horizon = h;
+    } else if (ev.kind === "message") {
       const m = ev.message as Message;
       const to = m.recipient === "all" ? "all" : agentName(m.recipient);
       trail.push({ seq: ev.seq, t: ev.t_min, who: `${agentName(m.sender)} to ${to}`, what: `${m.type}${m.incident_id ? ` ${m.incident_id}` : ""}`, why: m.rationale, tone: "person" });
@@ -41,13 +45,33 @@ export function parseEvents(text: string): Replay {
       trail.push({ seq: ev.seq, t: ev.t_min, who: WORLD_EVENTS[ev.event as string], what: where, why: (ev.detail as string) || null, tone: "world" });
     }
   }
-  const pts = views.flatMap((v) => [...v.units, ...v.incidents, ...v.hospitals]);
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
+  return { horizon, views, trail, bounds: boundsOf(views) };
+}
+
+const isRaw = (ev: unknown): ev is Raw =>
+  typeof ev === "object" && ev !== null && typeof (ev as Raw).kind === "string" && typeof (ev as Raw).seq === "number";
+
+const isView = (v: unknown): v is View =>
+  typeof v === "object" &&
+  v !== null &&
+  typeof (v as View).t_min === "number" &&
+  Array.isArray((v as View).units) &&
+  Array.isArray((v as View).incidents) &&
+  Array.isArray((v as View).hospitals);
+
+/** Padded bounding box of every drawn point; a loop, since spreading ~10^5 points into Math.min overflows the stack. */
+function boundsOf(views: View[]): Replay["bounds"] {
+  let [xMin, yMin, xMax, yMax] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const v of views)
+    for (const p of [...v.units, ...v.incidents, ...v.hospitals]) {
+      if (p.x < xMin) xMin = p.x;
+      if (p.x > xMax) xMax = p.x;
+      if (p.y < yMin) yMin = p.y;
+      if (p.y > yMax) yMax = p.y;
+    }
+  if (xMin > xMax) return { x0: 0, y0: 0, w: 1, h: 1 }; // no points: a valid, empty viewBox
   const pad = 1;
-  const x0 = Math.min(...xs) - pad;
-  const y0 = Math.min(...ys) - pad;
-  return { horizon, views, trail, bounds: { x0, y0, w: Math.max(...xs) + pad - x0, h: Math.max(...ys) + pad - y0 } };
+  return { x0: xMin - pad, y0: yMin - pad, w: xMax - xMin + 2 * pad, h: yMax - yMin + 2 * pad };
 }
 
 /** Last snapshot at or before t (snapshots are written in time order). */

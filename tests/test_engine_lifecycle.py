@@ -4,7 +4,6 @@ Also defines small driving helpers (``make_engine``, ``advance_until``,
 ``events_of``...) that the other engine test modules import.
 """
 
-from collections.abc import Callable
 
 import pytest
 
@@ -18,73 +17,24 @@ from emergency_sim.domain.enums import (
     UnitStatus,
     VictimStatus,
 )
-from emergency_sim.domain.log_records import ActionRecord, SimEventRecord, SnapshotRecord
-from emergency_sim.domain.params import SimParams
-from emergency_sim.domain.ports import EnginePort
+from emergency_sim.domain.log_records import ActionRecord, SnapshotRecord
 from emergency_sim.domain.scenario import Scenario
-from emergency_sim.domain.views import DecisionPoint, IncidentView, UnitView, VictimView
-from emergency_sim.engine import GUARD_ACTOR, Engine, EngineError
-from emergency_sim.eventlog import MemoryEventSink
+from emergency_sim.engine import GUARD_ACTOR, EngineError
 from tests import factories as f
-
-ACTOR = "test"
-
+from tests.engine_helpers import (
+    ACTOR,
+    advance_until,
+    dispatch,
+    events_of,
+    incident_of,
+    make_engine,
+    run_to_end,
+    transport,
+    unit_of,
+    victim_of,
+)
 
 # --- helpers shared with the other engine test modules -----------------------
-
-
-def make_engine(scenario: Scenario, params: SimParams | None = None) -> tuple[Engine, MemoryEventSink]:
-    """Builds an engine with a fresh in-memory sink."""
-    sink = MemoryEventSink()
-    return Engine(scenario, params or SimParams(), sink), sink
-
-
-def advance_until(
-    engine: Engine, kind: TriggerKind, match: Callable[[DecisionPoint], bool] = lambda p: True
-) -> DecisionPoint:
-    """Advances (doing nothing at other points) until a point has a ``kind`` trigger."""
-    while (point := engine.advance()) is not None:
-        if any(t.kind is kind for t in point.triggers) and match(point):
-            return point
-    raise AssertionError(f"run ended without a {kind} trigger")
-
-
-def run_to_end(engine: Engine) -> None:
-    """Advances to the horizon without acting."""
-    while engine.advance() is not None:
-        pass
-
-
-def events_of(sink: MemoryEventSink, kind: SimEventType) -> list[SimEventRecord]:
-    """Sim events of one type, in log order."""
-    return [r for r in sink.records if isinstance(r, SimEventRecord) and r.event is kind]
-
-
-def unit_of(port: EnginePort, unit_id: str) -> UnitView:
-    """The unit's current view."""
-    return next(u for u in port.view().units if u.unit_id == unit_id)
-
-
-def incident_of(port: EnginePort, incident_id: str) -> IncidentView:
-    """The incident's current view."""
-    return next(i for i in port.view().incidents if i.incident_id == incident_id)
-
-
-def victim_of(port: EnginePort, victim_id: str) -> VictimView:
-    """The victim's current view (its incident must be triaged)."""
-    return next(v for i in port.view().incidents for v in i.victims if v.victim_id == victim_id)
-
-
-def dispatch(engine: Engine, unit_id: str, incident_id: str) -> None:
-    """Applies a dispatch that must be legal."""
-    assert engine.apply(DispatchUnit(unit_id=unit_id, incident_id=incident_id), ACTOR).ok
-
-
-def transport(engine: Engine, unit_id: str, hospital_id: str, reserve: bool = False) -> None:
-    """Applies a transport that must be legal."""
-    action = AssignTransport(unit_id=unit_id, hospital_id=hospital_id, reserve_beds=reserve)
-    result = engine.apply(action, ACTOR)
-    assert result.ok, result
 
 
 def one_incident_world(

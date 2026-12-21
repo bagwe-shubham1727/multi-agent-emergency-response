@@ -14,7 +14,7 @@ from emergency_sim.domain.scenario import Scenario
 from emergency_sim.engine import Engine
 from emergency_sim.eventlog import MemoryEventSink
 from tests import factories as f
-from tests.test_engine_lifecycle import (
+from tests.engine_helpers import (
     ACTOR,
     advance_until,
     dispatch,

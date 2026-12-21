@@ -1,31 +1,19 @@
-"use client";
-
-import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { use } from "react";
 import { Replay } from "@/components/replay/replay";
-import { ApiError, backendName, CONDITION_NAMES, fmt, getRun } from "@/lib/api";
+import { backendName, CONDITION_NAMES, fmt, type StoredRun } from "@/lib/api";
+import { fetchRun } from "@/lib/server-api";
 
-export function RunDetail({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
-  const run = useQuery({ queryKey: ["run", id], queryFn: () => getRun(decodeURIComponent(id)) });
+// Server component: the heading and metrics arrive in the HTML; only the replay loads on the client.
+export async function RunDetail({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  let r: StoredRun | null;
+  try {
+    r = await fetchRun(decodeURIComponent(id));
+  } catch (error) {
+    return <RunMissing message={`Could not load the run: ${(error as Error).message}.`} />;
+  }
+  if (r === null) return <RunMissing message="There is no recorded run with this id." />;
 
-  if (run.isPending) return <div className="skeleton-row skeleton-row--title" aria-busy="true" />;
-  if (run.isError)
-    return (
-      <div className="state state--error">
-        <p>
-          {run.error instanceof ApiError && run.error.status === 404
-            ? "There is no recorded run with this id."
-            : `Could not load the run: ${run.error.message}.`}
-        </p>
-        <Link href="/runs" className="btn">
-          Back to all runs
-        </Link>
-      </div>
-    );
-
-  const r = run.data;
   const m = r.metrics;
   const readings: [string, string][] = [
     ["Survival score", fmt.rate(m.survival_weighted_score)],
@@ -71,5 +59,16 @@ export function RunDetail({ params }: { params: Promise<{ id: string }> }) {
         </div>
       )}
     </>
+  );
+}
+
+function RunMissing({ message }: { message: string }) {
+  return (
+    <div className="state state--error">
+      <p>{message}</p>
+      <Link href="/runs" className="btn">
+        Back to all runs
+      </Link>
+    </div>
   );
 }

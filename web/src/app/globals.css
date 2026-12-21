@@ -1,7 +1,3 @@
-/* Hallmark · shape: Bento Grid · genre: modern-minimal · theme: Console (deal 1/3, seed emergency-response-multi-agent-system-05bc·d498e81d·2026-11-22·r0) · job: try · draw: 2fdd56
- * hero: Counter (swapped from Corridor: the run panel is the action) · nav: edge-aligned · footer: colophon block · imagery: the product · signature: a live 180-minute run read out in instrument figures · console: graphite
- * axes: dark/grotesk-sans/chromatic-amber · posture: restrained · contrast: pass · fold: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V4 · weakest: H, the bento holds five figures of near-equal weight; set the RED-in-window reading as the lead at display size */
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./base.css" layer(base);
@@ -49,7 +45,7 @@
 .field input:invalid:not(:placeholder-shown) { border-color: var(--color-bad); }
 .field__error { color: var(--color-bad); font-size: var(--text-sm); }
 
-.segmented { display: inline-flex; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill); overflow: hidden; background: var(--color-paper-3); }
+.segmented { display: inline-flex; min-height: 40px; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-pill); overflow: hidden; background: var(--color-paper-3); }
 .segmented__opt { position: relative; }
 .segmented__opt input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
 .segmented__opt span, .segmented__btn {
@@ -75,6 +71,7 @@
 .reading-was s { color: var(--color-bad); }
 .row--minus { background: var(--color-bad-soft); }
 .row--plus { background: var(--color-ok-soft); }
+.diff-mark { display: inline-block; width: 2ch; color: var(--color-muted); user-select: none; }
 
 /* ---------- hero ---------- */
 .hero {
@@ -147,7 +144,7 @@
 .filters__count { margin-left: auto; color: var(--color-muted); font-size: var(--text-sm); }
 .filters--ghost { height: 64px; }
 
-.table-wrap { overflow-x: auto; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); }
+.table-wrap { overflow: auto; max-height: 70vh; border: var(--rule-hair) solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); }
 .table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .table th { position: sticky; top: 0; text-align: left; font-weight: 500; color: var(--color-muted); background: var(--color-paper-2); padding: var(--space-sm) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); white-space: nowrap; }
 .table td { padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); color: var(--color-ink-2); white-space: nowrap; }
@@ -191,6 +188,9 @@
 .legend--incident::before { background: var(--color-bad); }
 .legend--cleared::before { border: var(--rule-hair) solid var(--color-muted); }
 .legend--unit::before { background: var(--color-cool); width: 7px; height: 7px; }
+.legend--responder::before { border: 1.5px solid var(--color-cool); width: 7px; height: 7px; }
+.legend--idle::before { background: var(--color-cool); width: 7px; height: 7px; opacity: 0.35; }
+.legend--route::before { width: 14px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--color-cool); }
 .legend--hospital::before { border: var(--rule-hair) solid var(--color-ink-2); border-radius: 1px; }
 
 /* ---------- playground ---------- */
@@ -204,7 +204,8 @@
 .compare__input { grid-column: 1 / -1; padding: var(--space-md); }
 .compare__input summary { cursor: pointer; color: var(--color-ink-2); }
 .code { margin: 0; padding: var(--space-sm); background: var(--color-paper-3); border-radius: var(--radius-pill); font-family: var(--font-outlier); font-size: var(--text-xs); line-height: 1.55; color: var(--color-ink-2); overflow-x: auto; max-height: 32rem; }
-.code span { display: block; }
+.code > span { display: block; }
+.compare__key { grid-column: 1 / -1; padding: var(--space-sm) var(--space-md) 0; color: var(--color-muted); font-size: var(--text-sm); }
 
 /* ---------- narrow ---------- */
 @media (max-width: 60rem) {

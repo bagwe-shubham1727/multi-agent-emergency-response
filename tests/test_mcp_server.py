@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from server.main import app
 from server.store import get_limiter, get_store
-from tests.test_server import FakeLimiter, FakeStore
+from tests.server_fakes import FakeLimiter, FakeStore
 
 
 class KeyedLimiter(FakeLimiter):
@@ -82,7 +82,7 @@ def test_list_and_get_runs(deps: Any) -> None:
     store, _ = deps
     call("run_simulation", scenario="normal", condition="b0")
     [summary] = call("list_runs", scenario="normal")["structuredContent"]["runs"]
-    assert store.list_args == {"scenario": "normal", "condition": None, "backend": None, "limit": 20}
+    assert store.list_args == {"scenario": "normal", "condition": None, "backend": None, "source": None, "limit": 20}
     assert summary["run_id"] == "normal-b0-offline-s7380-r0" and summary["backend"] == "offline"
     assert 0.0 <= summary["survival_weighted_score"] <= 1.0 and "response_time_mean_min" in summary
     assert "served_rate" not in summary and summary["events_url"] is None

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -18,21 +18,24 @@ from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 
 from emergency_sim.domain.enums import Condition
-from server import main
-from server.main import RunRequest, ScenarioName, app, client_ip, execute_run
+from server import api
+from server.api import RunRequest, ScenarioName, client_ip, execute_run
 from server.store import get_limiter, get_store
 
 HEADLINE_METRICS = ("survival_weighted_score", "response_time_mean_min")
 
 mcp = MCPServer(
-    "emergency-mas", version=app.version,
+    "emergency-mas", version=api.VERSION,
     instructions="Emergency-response multi-agent simulator: browse recorded runs or start a new offline run.",
 )
 
 
+_overrides: dict[Any, Any] = {}  # the mounting app's dependency_overrides (tests use fakes)
+
+
 def _dep[T](fn: Callable[[], T]) -> T:
-    """Resolves a FastAPI dependency, honouring ``app.dependency_overrides`` (tests use fakes)."""
-    return app.dependency_overrides.get(fn, fn)()
+    """Resolves a FastAPI dependency, honouring the app's ``dependency_overrides``."""
+    return _overrides.get(fn, fn)()
 
 
 def _rest[T](call: Callable[[], T]) -> T:
@@ -46,7 +49,7 @@ def _rest[T](call: Callable[[], T]) -> T:
 @mcp.tool()
 def list_scenarios() -> dict[str, list[str]]:
     """Scenario names and experimental conditions accepted by run_simulation."""
-    return main.scenarios()
+    return api.scenarios()
 
 
 @mcp.tool()
@@ -57,7 +60,7 @@ def list_runs(
     limit: Annotated[int, Field(ge=1, le=500)] = 20,
 ) -> dict[str, list[dict[str, Any]]]:
     """Compact summaries of recorded and live runs; backend is e.g. 'offline' or 'llm-assist-gpt-4.1-mini'."""
-    rows = _rest(lambda: main.list_runs(_dep(get_store), scenario, condition, backend, limit))
+    rows = _rest(lambda: api.list_runs(_dep(get_store), scenario, condition, backend, limit))
     return {"runs": [
         {"run_id": r.run_id, "scenario": r.scenario, "condition": r.condition, "backend": r.backend, "seed": r.seed,
          **{k: r.metrics[k] for k in HEADLINE_METRICS if k in r.metrics}, "events_url": r.events_url}
@@ -68,7 +71,7 @@ def list_runs(
 @mcp.tool()
 def get_run(run_id: str) -> dict[str, Any]:
     """Full stored run (all metrics) by run_id, as returned by list_runs."""
-    return _rest(lambda: main.get_run(run_id, _dep(get_store))).model_dump(mode="json")
+    return _rest(lambda: api.get_run(run_id, _dep(get_store))).model_dump(mode="json")
 
 
 @mcp.tool()
@@ -93,5 +96,11 @@ class MCPEndpoint:
             await manager.handle_request(scope, receive, send)
 
 
-# POST only: a stateless server has nothing to push, and a GET SSE stream would idle a function until its timeout.
-app.add_route("/api/mcp", MCPEndpoint(), methods=["POST"], include_in_schema=False)
+def mount(app: FastAPI) -> None:
+    """Adds ``/api/mcp`` to the app; its tools resolve dependencies through the app's overrides."""
+    global _overrides
+    _overrides = app.dependency_overrides
+    # POST only: a stateless server has nothing to push, and a GET SSE stream would idle a function until its timeout.
+    app.add_route(  # an ASGI app, which Starlette mounts as-is; its stub only types request handlers
+        "/api/mcp", MCPEndpoint(), methods=["POST"], include_in_schema=False  # type: ignore[arg-type]
+    )

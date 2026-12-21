@@ -52,20 +52,29 @@ class RunStore:
         return self._execute(f"select {COLUMNS} from runs where run_id = %s", (run_id,)).fetchone()
 
     def list(self, *, scenario: str | None, condition: str | None, backend: str | None,
-             limit: int) -> list[dict[str, Any]]:
+             source: str | None = None, limit: int) -> list[dict[str, Any]]:
         return self._execute(
             f"select {COLUMNS} from runs"
             " where (%(s)s::text is null or scenario = %(s)s)"
             " and (%(c)s::text is null or condition = %(c)s)"
             " and (%(b)s::text is null or backend = %(b)s)"
+            " and (%(src)s::text is null or source = %(src)s)"
             " order by scenario, condition, backend, seed, repeat limit %(n)s",
-            {"s": scenario, "c": condition, "b": backend, "n": limit},
+            {"s": scenario, "c": condition, "b": backend, "src": source, "n": limit},
         ).fetchall()
+
+    def ping(self) -> None:
+        """Readiness probe: a fresh connection with a short timeout, so a hung Neon fails fast."""
+        with psycopg.connect(self.url, connect_timeout=2) as conn:
+            conn.execute("select 1")
 
     def save(self, row: dict[str, Any], *, overwrite: bool = False) -> None:
         """Inserts a run; ``overwrite`` (seeding) refreshes metrics and events_url of an existing one."""
-        on_conflict = ("do update set metrics = excluded.metrics, events_url = excluded.events_url, source = excluded.source"
-                       if overwrite else "do nothing")
+        on_conflict = (
+            "do update set metrics = excluded.metrics, events_url = excluded.events_url, source = excluded.source"
+            if overwrite
+            else "do nothing"
+        )
         self._execute(
             "insert into runs (run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url)"
             " values (%(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
@@ -74,20 +83,35 @@ class RunStore:
         )
 
 
+class LimiterUnavailable(Exception):
+    """Upstash could not be reached or gave an unusable reply; callers choose to fail open or closed."""
+
+
 class RateLimiter:
     """Fixed-window counter per key in Upstash Redis (REST API, so no Redis client dependency)."""
 
     def __init__(self, url: str, token: str, *, limit: int, window_s: int = 60) -> None:
         self.url, self.token, self.limit, self.window_s = url.rstrip("/"), token, limit, window_s
+        # One pooled client (thread-safe) so each request reuses the TLS connection to Upstash.
+        self._http = httpx.Client(timeout=3, headers={"Authorization": f"Bearer {token}"})
 
     def allow(self, key: str, limit: int | None = None) -> bool:
         bucket = f"rl:{key}:{int(time.time()) // self.window_s}"
-        res = httpx.post(
-            f"{self.url}/pipeline", headers={"Authorization": f"Bearer {self.token}"}, timeout=3,
-            json=[["INCR", bucket], ["EXPIRE", bucket, str(self.window_s)]],
-        )
+        try:
+            res = self._http.post(
+                f"{self.url}/pipeline", json=[["INCR", bucket], ["EXPIRE", bucket, str(self.window_s)]]
+            )
+            res.raise_for_status()
+            count = int(res.json()[0]["result"])  # a per-command {"error": ...} reply raises KeyError
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as error:
+            raise LimiterUnavailable(type(error).__name__) from error
+        return count <= (limit or self.limit)
+
+    def ping(self) -> None:
+        res = self._http.post(self.url, json=["PING"], timeout=2)
         res.raise_for_status()
-        return int(res.json()[0]["result"]) <= (limit or self.limit)
+        if res.json().get("result") != "PONG":
+            raise LimiterUnavailable("no PONG")
 
 
 RUNS_PER_MINUTE = 10

@@ -8,6 +8,8 @@ tuned on evaluation seeds; see the honesty protocol in the implementation plan
 
 from dataclasses import dataclass
 
+from emergency_sim.domain.params import SimParams
+
 
 @dataclass(frozen=True)
 class PolicyParams:
@@ -25,7 +27,8 @@ class PolicyParams:
         nominal_cardiac_arrest_deadline_min: Assumed cardiac arrest window.
         nominal_yellow_deadline_min: Assumed YELLOW care window.
         nominal_green_deadline_min: Assumed GREEN care window.
-        deteriorated_red_deadline_min: Window of a YELLOW that turned RED.
+        deteriorated_red_deadline_min: Window of a YELLOW that turned RED (the
+            engine's public ``SimParams.deteriorated_red_window_min``).
         scene_overhead_min: Load and handling estimate on scene.
         no_unit_wait_min: Assumed extra wait when an incident gets no unit.
         queue_wait_per_patient_min: Assumed ER wait per queued patient.
@@ -47,7 +50,7 @@ class PolicyParams:
     nominal_cardiac_arrest_deadline_min: float = 10.0
     nominal_yellow_deadline_min: float = 165.0
     nominal_green_deadline_min: float = 480.0
-    deteriorated_red_deadline_min: float = 30.0
+    deteriorated_red_deadline_min: float = SimParams.deteriorated_red_window_min
     scene_overhead_min: float = 5.0
     no_unit_wait_min: float = 20.0
     queue_wait_per_patient_min: float = 15.0

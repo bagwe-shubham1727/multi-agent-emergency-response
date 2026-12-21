@@ -65,6 +65,17 @@ def test_scenario_for_regenerates_committed_seed_identically(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_scenario_for_ignores_data_from_another_generator_version(
+    tmp_path: Path, real_scenarios: Mapping[str, Scenario], data_root: Path
+) -> None:
+    stale = tmp_path / "normal"
+    shutil.copytree(data_root / "normal", stale)
+    manifest = json.loads((stale / "manifest.json").read_text())
+    (stale / "manifest.json").write_text(json.dumps({**manifest, "generator_version": "0.0.0"}))
+    (stale / "incidents.json").write_text("[]")  # would load as a scenario without incidents
+    assert scenario_for("normal", 7380, data_root=tmp_path) == real_scenarios["normal"]
+
+
 def test_scenario_for_other_seed_is_deterministic(real_scenarios: Mapping[str, Scenario]) -> None:
     first = scenario_for("surge", 1)
     second = scenario_for("surge", 1)

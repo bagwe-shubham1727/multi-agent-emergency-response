@@ -18,8 +18,7 @@ from emergency_sim.domain.scenario import Scenario
 from emergency_sim.domain.views import DecisionPoint, PublicView
 from emergency_sim.engine import Engine
 from tests import factories as f
-from tests.test_engine_determinism import NearestUnitController, run_engine
-from tests.test_engine_lifecycle import make_engine
+from tests.engine_helpers import NearestUnitController, make_engine, run_engine
 
 HIDDEN_KEYS = frozenset(
     {"golden_window_min", "deteriorates_to_red_at_min", "true_victims", "worst_triage", "time_sensitivity_min"}

@@ -9,7 +9,6 @@ from collections.abc import Mapping, Sequence
 from typing import Final
 
 from emergency_sim import geo
-from emergency_sim.domain.public_rules import HEAVY_ACCESS_CAPABILITIES, effective_capabilities
 from emergency_sim.domain.agent_io import IncidentNeed, PriorityReport
 from emergency_sim.domain.enums import (
     AmbulanceType,
@@ -20,6 +19,7 @@ from emergency_sim.domain.enums import (
     UnitStatus,
     VictimStatus,
 )
+from emergency_sim.domain.public_rules import HEAVY_ACCESS_CAPABILITIES, effective_capabilities
 from emergency_sim.domain.views import (
     HospitalView,
     IncidentView,

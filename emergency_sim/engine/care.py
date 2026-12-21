@@ -12,10 +12,8 @@ from types import MappingProxyType
 from typing import Final
 
 from emergency_sim.domain.enums import TRIAGE_RANK, Capability, StaffRole, VictimStatus
+from emergency_sim.domain.public_rules import NURSE_SKILL, doctor_skill
 from emergency_sim.engine.state import EngineError, StaffState, VictimState, WorldState
-
-EMERGENCY_SKILL: Final = "emergency"
-"""Skill every ER doctor and nurse has; doctors use it for ``general`` patients."""
 
 NURSE_SKILL_FOR: Final = MappingProxyType(
     {"trauma": "trauma", "burns": "burns", "pediatric": "pediatric", "cardiac": "icu", "neuro": "icu"}
@@ -57,18 +55,6 @@ def care_order_key(victim: VictimState) -> tuple[int, float, str]:
     """
     arrived = victim.arrived_hospital if victim.arrived_hospital is not None else 0.0
     return (TRIAGE_RANK[victim.triage], arrived, victim.victim_id)
-
-
-def doctor_skill(capability: Capability) -> str:
-    """Doctor skill needed for a capability (``emergency`` for general).
-
-    Args:
-        capability: Required capability.
-
-    Returns:
-        The skill name.
-    """
-    return EMERGENCY_SKILL if capability is Capability.GENERAL else str(capability)
 
 
 def is_eligible(state: WorldState, member: StaffState, skill: str, hospital_id: str, now: float) -> bool:
@@ -139,7 +125,7 @@ def select_nurse(state: WorldState, hospital_id: str, capability: Capability, no
     eligible = [
         s
         for s in state.staff_at(hospital_id)
-        if s.spec.role is StaffRole.NURSE and is_eligible(state, s, EMERGENCY_SKILL, hospital_id, now)
+        if s.spec.role is StaffRole.NURSE and is_eligible(state, s, NURSE_SKILL, hospital_id, now)
     ]
     return min(
         eligible,

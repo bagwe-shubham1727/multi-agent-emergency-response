@@ -17,11 +17,8 @@ from emergency_sim.domain.agent_io import (
     TriagedVictim,
 )
 from emergency_sim.domain.enums import TRIAGE_RANK, Triage, VictimStatus
-from emergency_sim.policies.estimates import (
-    CARDIAC_ARREST_CONDITION,
-    incident_type_profile,
-    nominal_deadline,
-)
+from emergency_sim.domain.public_rules import CARDIAC_ARREST_CONDITION
+from emergency_sim.policies.estimates import incident_type_profile, nominal_deadline
 from emergency_sim.policies.params import PolicyParams
 
 SEVERITY_CUES: Final = (

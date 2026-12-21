@@ -22,6 +22,7 @@ from agents import FunctionTool, RunContextWrapper, function_tool
 from emergency_sim.domain.agent_io import AllocationInput, DispatchInput, HospitalInput
 from emergency_sim.domain.base import AgentIOModel
 from emergency_sim.domain.enums import AmbulanceType, ResponderCapability, Triage, UnitClass
+from emergency_sim.domain.public_rules import non_red_waiting
 from emergency_sim.mas.context import AgentContext
 from emergency_sim.policies import estimates
 from emergency_sim.policies.allocation import rank_options
@@ -120,7 +121,7 @@ def dispatch_worksheet(ctx: RunContextWrapper[AgentContext]) -> str:
             "als_gap": 0 if left == 0 else max(0, need.als_needed - need.als_en_route),
             "seat_short": max(0, need.est_patients_remaining - need.seats_en_route),
             "ambulances_left_pre_triage": left,
-            "bls_useful": not need.triaged or need.est_patients_remaining > need.red_waiting,
+            "bls_useful": not need.triaged or non_red_waiting(need) > 0,
             "nearest_free_als": nearest[AmbulanceType.ALS],
             "nearest_free_bls": nearest[AmbulanceType.BLS],
             "responder_caps_missing": [c.value for c in need.responder_caps_missing],
@@ -176,7 +177,7 @@ def rank_responders_for_incident(
 
 
 def rank_hospitals_for_unit(ctx: RunContextWrapper[AgentContext], unit_id: str) -> str:
-    """Hospitals capable of every patient on a loaded unit: free bed first, then ETA, then id.
+    """Hospitals capable of every patient on a loaded unit: beds for all first, then ETA, then id.
 
     Args:
         unit_id: Id of a loaded unit from the input's loaded_units.

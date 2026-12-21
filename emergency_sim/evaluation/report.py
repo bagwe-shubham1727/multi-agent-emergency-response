@@ -6,16 +6,18 @@ values (e.g. no RED patient) are left out of that metric's sample, so ``n``
 can differ between metrics.
 
 Paired comparisons match runs on identical worlds: same scenario, backend
-label, seed and repeat. A *win* is a difference in the better direction:
+label and seed. Repeats of a seed (LLM runs) are averaged first, so each
+world counts once in the sign test. A *win* is a difference in the better direction:
 higher for ``HIGHER_IS_BETTER`` metrics, lower for every other metric. The
 sign test is the exact two-sided binomial test on wins vs losses (ties
 dropped).
 """
 
+import logging
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pandas as pd
 
@@ -27,6 +29,9 @@ from emergency_sim.evaluation.runner import (
     backend_label,
     read_result,
 )
+from emergency_sim.eventlog import write_text_atomic
+
+LOGGER: Final = logging.getLogger(__name__)
 
 HIGHER_IS_BETTER: Final = frozenset({
     "served_rate", "victims_served", "red_in_window", "red_in_window_rate",
@@ -62,7 +67,7 @@ TIE_TOLERANCE: Final = 1e-12
 SUMMARY_COLUMNS: Final = ("scenario", "condition", "backend", "metric", "n", "mean", "std", "min", "max")
 PAIRED_COLUMNS: Final = (
     "scenario", "backend", "treatment", "baseline", "metric", "n",
-    "mean_diff", "std_diff", "wins", "ties", "losses", "sign_test_p",
+    "mean_treatment", "mean_baseline", "mean_diff", "std_diff", "wins", "ties", "losses", "sign_test_p",
 )
 SUMMARY_CSV: Final = "summary.csv"
 PAIRED_CSV: Final = "paired.csv"
@@ -92,7 +97,7 @@ def flatten_metrics(result: RunResult) -> dict[str, float | None]:
 
 def _long_frame(results: Iterable[RunResult]) -> pd.DataFrame:
     """One row per (run, metric) with the run's identity columns."""
-    rows = []
+    rows: list[dict[str, Any]] = []
     for result in results:
         spec = result.spec
         identity = {
@@ -173,14 +178,17 @@ def summarise(results: Sequence[RunResult]) -> pd.DataFrame:
     return summary.drop(columns="_rank").reset_index(drop=True)[list(SUMMARY_COLUMNS)]
 
 
-def _pair_row(metric: str, diffs: pd.Series) -> dict[str, object]:
-    """Statistics of one metric's paired differences (treatment - baseline)."""
+def _pair_row(metric: str, pairs: pd.DataFrame) -> dict[str, object]:
+    """Statistics of one metric's paired values and differences (treatment - baseline)."""
+    diffs = pairs["value_t"] - pairs["value_b"]
     better = diffs if metric in HIGHER_IS_BETTER else -diffs
     wins = int((better > TIE_TOLERANCE).sum())
     losses = int((better < -TIE_TOLERANCE).sum())
     return {
         "metric": metric,
         "n": len(diffs),
+        "mean_treatment": float(pairs["value_t"].mean()),
+        "mean_baseline": float(pairs["value_b"].mean()),
         "mean_diff": float(diffs.mean()),
         "std_diff": float(diffs.std(ddof=1)) if len(diffs) > 1 else float("nan"),
         "wins": wins,
@@ -194,14 +202,13 @@ def _paired_for(frame: pd.DataFrame, treatment: str, baseline: str, pair_index: 
     """Paired rows of one (treatment, baseline) pair over all scenarios and backends."""
     if frame.empty:
         return []
-    keys = ["scenario", "backend", "seed", "repeat", "metric"]
+    keys = ["scenario", "backend", "seed", "metric"]
     left = frame[frame["condition"] == treatment][[*keys, "value"]]
     right = frame[frame["condition"] == baseline][[*keys, "value"]]
     merged = left.merge(right, on=keys, suffixes=("_t", "_b")).dropna(subset=["value_t", "value_b"])
-    merged["diff"] = merged["value_t"] - merged["value_b"]
     rows = []
     for (scenario, backend, metric), group in merged.groupby(["scenario", "backend", "metric"], sort=False):
-        row = _pair_row(metric, group["diff"])
+        row = _pair_row(metric, group)
         rows.append({
             "scenario": scenario, "backend": backend, "treatment": treatment, "baseline": baseline,
             "_pair": pair_index, **row,
@@ -212,17 +219,21 @@ def _paired_for(frame: pd.DataFrame, treatment: str, baseline: str, pair_index: 
 def paired_differences(
     results: Sequence[RunResult], pairs: Sequence[tuple[Condition, Condition]] = DEFAULT_PAIRS
 ) -> pd.DataFrame:
-    """Paired differences ``treatment - baseline`` on identical worlds.
+    """Paired differences ``treatment - baseline`` on identical worlds (one per seed).
 
     Args:
         results: Run results.
         pairs: ``(treatment, baseline)`` condition pairs.
 
     Returns:
-        One row per scenario, backend, pair and metric with n, mean_diff,
-        std_diff (ddof=1), wins, ties, losses and the sign-test p-value.
+        One row per scenario, backend, pair and metric with n (seeds), the
+        two conditions' means, mean_diff, std_diff (ddof=1), wins, ties,
+        losses and the sign-test p-value.
     """
-    frame = _long_frame(results)
+    # Repeats replay one world; averaging them first keeps the sign test at one pair per seed.
+    frame = _long_frame(results).groupby(
+        ["scenario", "condition", "backend", "seed", "metric"], as_index=False, sort=False
+    )["value"].mean()
     rows = [row for i, (t, b) in enumerate(pairs) for row in _paired_for(frame, t.value, b.value, i)]
     if not rows:
         return pd.DataFrame(columns=list(PAIRED_COLUMNS))
@@ -293,8 +304,8 @@ def summary_markdown(summary: pd.DataFrame, paired: pd.DataFrame) -> str:
         "# Evaluation summary",
         "",
         "Cells are mean ± std (ddof=1) across seeds and repeats; n = number of runs.",
-        "Paired rows compare conditions on identical worlds (same scenario, seed, repeat).",
-        "W/T/L counts runs where the first condition is better / equal / worse; higher is",
+        "Paired rows compare conditions on identical worlds (same scenario and seed; repeats averaged).",
+        "W/T/L counts seeds where the first condition is better / equal / worse; higher is",
         f"better only for {', '.join(sorted(HIGHER_IS_BETTER))}; lower is better otherwise.",
         "All metrics, including those that get worse, are in summary.csv and paired.csv.",
     ]
@@ -320,20 +331,31 @@ def write_report(results: Sequence[RunResult], out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = summarise(results)
     paired = paired_differences(results)
-    summary.to_csv(out_dir / SUMMARY_CSV, index=False, lineterminator="\n")
-    paired.to_csv(out_dir / PAIRED_CSV, index=False, lineterminator="\n")
-    (out_dir / SUMMARY_MD).write_text(summary_markdown(summary, paired), encoding="utf-8")
+    # Atomic: the dashboard re-reads summary.csv while a grid may be rewriting it.
+    write_text_atomic(out_dir / SUMMARY_CSV, summary.to_csv(index=False, lineterminator="\n"))
+    write_text_atomic(out_dir / PAIRED_CSV, paired.to_csv(index=False, lineterminator="\n"))
+    write_text_atomic(out_dir / SUMMARY_MD, summary_markdown(summary, paired))
 
 
-def load_results(out_dir: Path) -> list[RunResult]:
+def load_results(out_dir: Path, *, skip_unreadable: bool = False) -> list[RunResult]:
     """Loads every run's ``metrics.json`` below ``out_dir`` (sorted by path).
 
     Args:
         out_dir: Results root (or any folder containing run folders).
+        skip_unreadable: Log and skip a file that cannot be read or parsed
+            (the dashboard) instead of raising (the CLI report).
 
     Returns:
         The results; empty if none are found.
     """
     if not out_dir.is_dir():
         return []
-    return [read_result(path) for path in sorted(out_dir.rglob(METRICS_FILE))]
+    results = []
+    for path in sorted(out_dir.rglob(METRICS_FILE)):
+        try:
+            results.append(read_result(path))
+        except (OSError, KeyError, ValueError) as error:  # ValueError covers JSON and pydantic errors
+            if not skip_unreadable:
+                raise
+            LOGGER.warning("skipping unreadable %s: %s", path, error)
+    return results

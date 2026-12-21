@@ -29,16 +29,8 @@ from emergency_sim.domain.enums import (
     UnitClass,
     UnitStatus,
 )
+from emergency_sim.domain.public_rules import CARDIAC_ARREST_CONDITION, NURSE_SKILL, doctor_skill
 from emergency_sim.policies.params import PolicyParams
-
-CARDIAC_ARREST_CONDITION: Final = "cardiac arrest"
-"""Condition label that gets the short cardiac-arrest window and field care."""
-
-GENERAL_SKILL: Final = "emergency"
-"""Skill every ER doctor and nurse has; it covers ``general`` patients."""
-
-NURSE_SKILL: Final = GENERAL_SKILL
-"""Skill a nurse needs to treat any patient (section 4.4)."""
 
 type TriageLike = Triage | Literal["SUSPECTED_RED", "UNKNOWN"]
 """A known triage, a severity-cue suspicion, or no information."""
@@ -297,7 +289,8 @@ def rank_responders(
 def rank_hospitals(board: Sequence[HospitalBoardEntry], unit: LoadedUnit) -> tuple[HospitalRank, ...]:
     """Ranks the hospitals capable of every patient on a loaded unit.
 
-    Order: hospitals with a free unreserved bed first, then ETA, then id.
+    Order: hospitals with an unreserved bed for every patient on the unit
+    first, then ETA, then id.
 
     Args:
         board: The public bed board.
@@ -317,15 +310,10 @@ def rank_hospitals(board: Sequence[HospitalBoardEntry], unit: LoadedUnit) -> tup
         for h in board
         if needed <= set(h.capabilities)
     ]
-    return tuple(sorted(ranks, key=lambda r: (r.beds_free_unreserved == 0, r.eta_min, r.hospital_id)))
+    return tuple(sorted(ranks, key=lambda r: (r.beds_free_unreserved < len(unit.victims), r.eta_min, r.hospital_id)))
 
 
 # --- Hospital capacity ---------------------------------------------------------
-
-
-def doctor_skill_for(capability: Capability) -> str:
-    """Doctor skill a patient needs: ``"emergency"`` for general, else the capability."""
-    return GENERAL_SKILL if capability is Capability.GENERAL else capability.value
 
 
 def eligible_slots(staff: Sequence[StaffMemberView], role: StaffRole, skill: str) -> int:
@@ -406,7 +394,7 @@ def capacity_check(
     n = len(request.victims)
     has_red = any(v.triage is Triage.RED for v in request.victims)
     caps = sorted({v.required_capability for v in request.victims})
-    skills = sorted({doctor_skill_for(c) for c in caps})
+    skills = sorted({doctor_skill(c) for c in caps})
     doctor_slots = tuple((k, eligible_slots(inp.staff, StaffRole.DOCTOR, k)) for k in skills)
     nurse_slots = eligible_slots(inp.staff, StaffRole.NURSE, NURSE_SKILL)
     return CapacityCheck(

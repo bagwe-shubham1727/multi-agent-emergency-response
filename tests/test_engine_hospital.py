@@ -3,14 +3,22 @@
 from collections.abc import Sequence
 
 from emergency_sim import datagen
+from emergency_sim.domain import public_rules
 from emergency_sim.domain.actions import AssignTransport, LendStaff
-from emergency_sim.domain.enums import RejectReason, SimEventType, TriggerKind, UnitStatus, VictimStatus
+from emergency_sim.domain.enums import (
+    RejectReason,
+    SimEventType,
+    StaffRole,
+    TriggerKind,
+    UnitStatus,
+    VictimStatus,
+)
 from emergency_sim.domain.scenario import AmbulanceSpec, HospitalSpec, IncidentSpec, Scenario, StaffSpec
 from emergency_sim.domain.views import HospitalView
 from emergency_sim.engine import Engine, care
 from emergency_sim.eventlog import MemoryEventSink
 from tests import factories as f
-from tests.test_engine_lifecycle import (
+from tests.engine_helpers import (
     ACTOR,
     advance_until,
     dispatch,
@@ -235,6 +243,20 @@ def test_nurse_prefers_the_matching_specialty() -> None:
     started = _started(sink)
     assert started[RED_TRAUMA][2].endswith("nurse RN-2")
     assert started[GREEN_GENERAL][2].endswith("nurse RN-1")
+
+
+def test_off_shift_nurse_is_held_over_only_by_the_emergency_skill() -> None:
+    # RN-A's trauma skill is uncovered on shift, but nurses are picked by "emergency" only.
+    staff = [f.doctor("DR-1", "H1", ("emergency", "trauma")),
+             f.nurse("RN-A", "H1", ("emergency", "trauma"), shift_end=5),
+             f.nurse("RN-B", "H1", ("emergency", "icu"))]
+    engine, sink = _loaded(_world(staff=staff))
+    transport(engine, "AMB-01", "H1", reserve=True)
+    run_to_end(engine)
+
+    assert all(s[2].endswith("nurse RN-B") for s in _started(sink).values())
+    assert public_rules.assignable_skills(StaffRole.NURSE, ("emergency", "trauma")) == {"emergency"}
+    assert public_rules.assignable_skills(StaffRole.DOCTOR, ("emergency", "trauma")) == {"emergency", "trauma"}
 
 
 def test_nurse_skill_map_mirrors_datagen() -> None:

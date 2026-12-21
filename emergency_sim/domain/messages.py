@@ -7,8 +7,8 @@ from pydantic import Field
 from emergency_sim.domain.actions import Action
 from emergency_sim.domain.base import FrozenModel
 from emergency_sim.domain.enums import (
-    CaseKind,
     Capability,
+    CaseKind,
     CounterCondition,
     MessageType,
     Resolution,

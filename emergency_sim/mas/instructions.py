@@ -98,7 +98,7 @@ covers its seats, an ALS also 1 of als_gap, every ambulance 1 of ambulances_left
 3. ALS pass (per group). Only incidents with als_gap > 0.
    - Contention (only if allow_escalation): if the same unit is nearest_free_als for two or more
      incidents with als_gap > 0, do not order it: add a contention {{unit_id, incident_ids sorted}};
-     those incidents get no ALS in this step.
+     it counts as 1 of each such incident's als_gap (order more ALS only for the rest).
    - Otherwise order the nearest free ALS, repeating while als_gap > 0 and an ALS is free.
    - If als_gap is still > 0 and allow_diversion: request one diversion of an ALS with status
      "en_route_scene" whose target incident has urgency at least {params.diversion_urgency_margin} lower,

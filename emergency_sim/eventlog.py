@@ -6,6 +6,7 @@ deterministic: the same records always give byte-identical files.
 """
 
 import os
+import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -49,17 +50,26 @@ def write_jsonl(records: Iterable[LogRecord], path: Path) -> None:
 def write_text_atomic(path: Path, text: str) -> None:
     """Writes a text file so readers never see it half written.
 
-    The text goes to a sibling temporary file that then replaces ``path`` in
-    one step, so a crash or a parallel run leaves the old file or the new one.
+    The text goes to a uniquely named sibling temporary file (per call, so
+    threads and processes never share one) that then replaces ``path`` in one
+    step, so a crash or a parallel run leaves the old file or the new one.
 
     Args:
         path: Destination file; parent directories are created.
         text: Full file content.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    handle = tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", newline="\n", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+        delete=False,
+    )
+    try:
+        with handle:
+            handle.write(text)
+        os.chmod(handle.name, 0o644)  # tempfile creates 0600; results must stay readable like before
+        os.replace(handle.name, path)
+    finally:
+        Path(handle.name).unlink(missing_ok=True)  # only left after a failure
 
 
 def read_log(path: Path) -> list[LogRecord]:

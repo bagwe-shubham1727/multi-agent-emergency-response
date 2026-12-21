@@ -15,8 +15,8 @@ from typing import Literal
 
 from emergency_sim.domain.base import AgentIOModel, FrozenModel
 from emergency_sim.domain.enums import (
-    CaseKind,
     Capability,
+    CaseKind,
     CounterCondition,
     ResponderCapability,
     StaffRole,

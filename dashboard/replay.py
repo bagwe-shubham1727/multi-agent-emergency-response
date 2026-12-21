@@ -18,6 +18,7 @@ from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -35,11 +36,9 @@ from emergency_sim.domain.enums import (
     TRIAGE_RANK,
     AgentRole,
     CaseKind,
-    Condition,
     CounterCondition,
     IncidentStatus,
     MessageType,
-    Resolution,
     SimEventType,
     StaffRole,
     UnitClass,
@@ -73,22 +72,33 @@ from emergency_sim.domain.messages import (
     hospital_agent_name,
 )
 from emergency_sim.domain.outcomes import RunMetrics
-from emergency_sim.domain.views import IncidentView, PublicView, UnitView
+from emergency_sim.domain.views import HospitalView, IncidentView, PublicView, StaffView, UnitView
 from emergency_sim.evaluation.metrics import (
     BED_REJECTION,
-    is_conflict as messages_conflict,
     is_eligible,
     kpis_at,
     ratio,
+    thread_resolution,
     used_fallback,
 )
+from emergency_sim.evaluation.metrics import (
+    is_conflict as messages_conflict,
+)
+from emergency_sim.evaluation.report import (
+    CONDITION_ORDER,
+    SCENARIO_ORDER,
+    SUMMARY_COLUMNS,
+    SUMMARY_CSV,
+    load_results,
+    paired_differences,
+    summarise,
+)
+from emergency_sim.evaluation.runner import EVENTS_FILE, RUNS_DIR
 from emergency_sim.eventlog import read_log
 
 LOGGER = logging.getLogger(__name__)
 
-LOG_FILE_NAME: Final = "events.jsonl"
 RUN_DIR_PATTERN: Final = re.compile(r"^seed-(?P<seed>-?\d+)_r(?P<repeat>\d+)$")
-CONDITION_ORDER: Final = tuple(c.value for c in Condition)
 TIME_EPS: Final = 1e-6
 
 NEGOTIATION_TYPES: Final = frozenset({
@@ -99,8 +109,6 @@ REQUEST_TYPES: Final = frozenset({MessageType.PROPOSE, MessageType.REQUEST, Mess
 TRANSPORT: Final = "TRANSPORT"
 CONTROLLER_ROLE: Final = "controller"
 UNIT_OPTION_VERBS: Final = frozenset({"ASSIGN", "DIVERT"})
-# Scenario display order (lightest to hardest); unknown scenarios sort after, by name.
-SCENARIO_ORDER: Final = ("normal", "surge", "constrained")
 # Engine bookkeeping that drains the t=0 baseline load; hidden from "recent events".
 BACKGROUND_EVENTS: Final = frozenset({SimEventType.T0_BED_RELEASED, SimEventType.T0_STAFF_RELEASED})
 
@@ -177,6 +185,18 @@ class RunLog:
     actions: tuple[ActionRecord, ...]
     end: RunEndRecord | None
 
+    # The app caches one RunLog per (path, mtime), so these whole-run series are computed once
+    # per loaded log instead of on every autoplay tick.
+    @cached_property
+    def utilisation(self) -> tuple[dict[str, float], ...]:
+        """``utilisation_series`` of this log, computed once."""
+        return tuple(utilisation_series(self))
+
+    @cached_property
+    def intervals(self) -> tuple[UnitInterval, ...]:
+        """``unit_intervals`` of this log, computed once."""
+        return tuple(unit_intervals(self))
+
 
 def condition_sort_key(condition: str) -> tuple[int, str]:
     """Orders conditions as B0, B1, Full, then ablations, then unknown labels.
@@ -227,10 +247,10 @@ def discover_runs(results_dir: Path) -> list[RunRef]:
         Run references sorted by scenario, condition order, backend, seed and
         repeat; empty if there are no logs.
     """
-    runs_root = results_dir / "runs"
+    runs_root = results_dir / RUNS_DIR
     if not runs_root.is_dir():
         return []
-    refs = (_ref_from_path(p, runs_root) for p in runs_root.glob(f"*/*/*/*/{LOG_FILE_NAME}"))
+    refs = (_ref_from_path(p, runs_root) for p in runs_root.glob(f"*/*/*/*/{EVENTS_FILE}"))
     return sorted(
         (ref for ref in refs if ref is not None),
         key=lambda r: (r.scenario, condition_sort_key(r.condition), r.backend, r.seed, r.repeat),
@@ -661,9 +681,22 @@ def _units_of(view: PublicView, unit_class: UnitClass) -> list[UnitView]:
     return [u for u in view.units if u.unit_class is unit_class]
 
 
+def eligible_staff(hospital: HospitalView, role: StaffRole) -> list[StaffView]:
+    """Staff of ``role`` who may take patients at ``hospital`` (the utilisation metric's rule).
+
+    Args:
+        hospital: A hospital in a view.
+        role: Doctor or nurse.
+
+    Returns:
+        The eligible members (on shift, or held over).
+    """
+    return [s for s in hospital.staff if s.role is role and is_eligible(s, hospital.staff)]
+
+
 def _staff_totals(view: PublicView, role: StaffRole) -> tuple[int, int, int]:
     """(eligible count, load, capacity) of one role over all hospitals, by the metric's rule."""
-    members = [s for h in view.hospitals for s in h.staff if s.role is role and is_eligible(s, h.staff)]
+    members = [s for h in view.hospitals for s in eligible_staff(h, role)]
     return len(members), sum(s.load for s in members), sum(s.max_patients for s in members)
 
 
@@ -704,7 +737,13 @@ def resource_summary(view: PublicView) -> ResourceSummary:
 UTILISATION_SERIES: Final = ("Ambulances", "Responders", "ER beds", "Doctors", "Nurses")
 
 
-def utilisation_series(run: RunLog) -> list[dict[str, float]]:
+def _percent(numerator: float, denominator: float) -> float | None:
+    """``ratio`` as a percentage; None (a gap in the chart) when undefined."""
+    share = ratio(numerator, denominator)
+    return None if share is None else 100 * share
+
+
+def utilisation_series(run: RunLog) -> list[dict[str, float | None]]:
     """Per-snapshot utilisation (percent) of each resource class.
 
     Args:
@@ -718,11 +757,11 @@ def utilisation_series(run: RunLog) -> list[dict[str, float]]:
         s = resource_summary(snap.view)
         rows.append({
             "t": snap.t_min,
-            "Ambulances": 100 * ratio(s.ambulances_busy, s.ambulances_in_service),
-            "Responders": 100 * ratio(s.responders_busy, s.responders_total),
-            "ER beds": 100 * ratio(s.beds_occupied, s.er_capacity),
-            "Doctors": 100 * ratio(s.doctor_load, s.doctor_capacity),
-            "Nurses": 100 * ratio(s.nurse_load, s.nurse_capacity),
+            "Ambulances": _percent(s.ambulances_busy, s.ambulances_in_service),
+            "Responders": _percent(s.responders_busy, s.responders_total),
+            "ER beds": _percent(s.beds_occupied, s.er_capacity),
+            "Doctors": _percent(s.doctor_load, s.doctor_capacity),
+            "Nurses": _percent(s.nurse_load, s.nurse_capacity),
         })
     return rows
 
@@ -795,7 +834,7 @@ class ThreadSummary:
             ``TRANSPORT`` / ``OTHER``.
         contested_resource: What was contested, e.g. an ER bed or a float doctor.
         messages: The thread's messages in log order.
-        resolution: ``Resolution`` value of the closing message, or None if open.
+        resolution: ``metrics.thread_resolution`` (last ``CommitAction``), or None if open.
         t_min: Time of the first message.
     """
 
@@ -879,29 +918,6 @@ def _commits(messages: Sequence[Message]) -> list[CommitAction]:
     return [m.proposed_action for m in messages if isinstance(m.proposed_action, CommitAction)]
 
 
-def thread_resolution(messages: Sequence[Message]) -> str | None:
-    """Resolution of a thread, read from its closing message.
-
-    The coordinator puts every resolution in a ``CommitAction`` (ACCEPT,
-    COMMIT, resource allocation's REJECT of a counter, INFORM), so in such
-    logs the thread is resolved exactly when its latest message carries one;
-    anything else (a hospital's REJECT, a pending PROPOSE / COUNTER /
-    ESCALATE / REQUEST) means it is still open.
-
-    Args:
-        messages: The thread's messages in log order.
-
-    Returns:
-        The ``Resolution`` value, or None if the thread is still open.
-    """
-    if not messages:
-        return None
-    last = messages[-1]
-    if isinstance(last.proposed_action, CommitAction):
-        return last.proposed_action.resolution.value
-    return None
-
-
 def resolution_path(messages: Sequence[Message]) -> tuple[str, ...]:
     """Every resolution a thread went through, in order (repeats collapsed).
 
@@ -952,18 +968,6 @@ def threads_from_messages(messages: Sequence[Message]) -> list[ThreadSummary]:
         if any(m.type in NEGOTIATION_TYPES for m in msgs)
     ]
     return sorted(threads, key=lambda th: (th.t_min, th.conversation_id))
-
-
-def negotiation_threads(run: RunLog) -> list[ThreadSummary]:
-    """All negotiation threads of a run.
-
-    Args:
-        run: The run log.
-
-    Returns:
-        Threads ordered by first message time, then id.
-    """
-    return threads_from_messages([r.message for r in run.messages])
 
 
 def is_conflict(thread: ThreadSummary) -> bool:
@@ -1317,7 +1321,7 @@ def kpis_at_time(run: RunLog, t: float) -> KpiValues:
     """
     if run.end is None:
         return _partial_kpis(run, t)
-    return dict(kpis_at(run.end.outcomes, all_records(run), t).model_dump())
+    return dict(kpis_at(run.end.outcomes, run.messages, t).model_dump())  # kpis_at only reads messages
 
 
 SCALAR_METRICS: Final = tuple(
@@ -1344,17 +1348,9 @@ def final_metrics_rows(runs: Mapping[str, RunLog]) -> list[dict[str, Any]]:
 # --- Cross-seed summary -----------------------------------------------------
 
 
-SUMMARY_FILE_NAME: Final = "summary.csv"
-SUMMARY_COLUMNS: Final = ("scenario", "condition", "backend", "metric", "n", "mean", "std", "min", "max")
-
-
 def _summary_from_metrics(results_dir: Path) -> pd.DataFrame | None:
-    """Builds the summary from ``metrics.json`` files via ``evaluation.report``, if available."""
-    try:
-        from emergency_sim.evaluation.report import load_results, summarise  # noqa: PLC0415 (optional)
-    except ImportError:
-        return None
-    results = load_results(results_dir)
+    """Builds the summary from ``metrics.json`` files via ``evaluation.report``."""
+    results = load_results(results_dir, skip_unreadable=True)
     return summarise(results) if results else None
 
 
@@ -1367,9 +1363,9 @@ def load_summary(results_dir: Path) -> pd.DataFrame:
     Returns:
         A frame with ``SUMMARY_COLUMNS``; empty when nothing usable exists.
     """
-    path = results_dir / SUMMARY_FILE_NAME
+    path = results_dir / SUMMARY_CSV
     frame = pd.read_csv(path) if path.is_file() else None
-    if frame is None and (results_dir / "runs").is_dir():
+    if frame is None and (results_dir / RUNS_DIR).is_dir():
         frame = _summary_from_metrics(results_dir)
     if frame is None or frame.empty:
         return pd.DataFrame(columns=list(SUMMARY_COLUMNS))
@@ -1401,6 +1397,8 @@ class VerdictRow:
         metric: Metric name.
         n: Paired seeds.
         mean_diff: Mean of Full minus baseline.
+        mean_full: Mean of Full over the paired seeds.
+        mean_baseline: Mean of the baseline over the same seeds.
         better: Seeds on which Full did better (direction-aware).
         worse: Seeds on which Full did worse.
         p: Exact two-sided sign-test p-value.
@@ -1411,6 +1409,8 @@ class VerdictRow:
     metric: str
     n: int
     mean_diff: float
+    mean_full: float
+    mean_baseline: float
     better: int
     worse: int
     p: float
@@ -1419,8 +1419,7 @@ class VerdictRow:
 
 def load_paired(results_dir: Path) -> pd.DataFrame:
     """Paired per-seed differences of every default condition pair (empty without metrics.json files)."""
-    from emergency_sim.evaluation.report import load_results, paired_differences  # noqa: PLC0415
-    results = load_results(results_dir) if (results_dir / "runs").is_dir() else []
+    results = load_results(results_dir, skip_unreadable=True) if (results_dir / RUNS_DIR).is_dir() else []
     return paired_differences(results) if results else pd.DataFrame()
 
 
@@ -1457,6 +1456,6 @@ def verdict_rows(paired: pd.DataFrame, scenario: str, backend: str, baseline: st
         if r is None or pd.isna(r["mean_diff"]):
             continue
         better, worse, p = int(r["wins"]), int(r["losses"]), float(r["sign_test_p"])
-        out.append(VerdictRow(metric, int(r["n"]), float(r["mean_diff"]), better, worse, p,
-                              _verdict(better, worse, p)))
+        out.append(VerdictRow(metric, int(r["n"]), float(r["mean_diff"]), float(r["mean_treatment"]),
+                              float(r["mean_baseline"]), better, worse, p, _verdict(better, worse, p)))
     return out

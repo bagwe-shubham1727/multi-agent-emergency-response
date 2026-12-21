@@ -58,6 +58,7 @@ from emergency_sim.domain.outcomes import (
     RunOutcomes,
     VictimOutcome,
 )
+from emergency_sim.domain.public_rules import assignable_skills
 from emergency_sim.domain.scenario import StaffSpec
 from emergency_sim.domain.views import PublicView, StaffView
 
@@ -109,9 +110,9 @@ def _mean(values: Sequence[float]) -> float | None:
     return float(np.mean(values)) if values else None
 
 
-def ratio(numerator: float, denominator: float) -> float:
-    """Returns ``numerator / denominator``, or 0.0 when the denominator is 0."""
-    return numerator / denominator if denominator > 0 else 0.0
+def ratio(numerator: float, denominator: float) -> float | None:
+    """Returns ``numerator / denominator``, or None when it is undefined (denominator 0)."""
+    return numerator / denominator if denominator > 0 else None
 
 
 def _cared_by(victim: VictimOutcome, limit: float | None) -> bool:
@@ -194,8 +195,9 @@ def _response_metrics(outcomes: RunOutcomes) -> dict[str, object]:
 def is_eligible(member: StaffView, colleagues: Sequence[StaffView]) -> bool:
     """Whether a staff member at a hospital may take patients (on shift or holdover).
 
-    Holdover: an off-shift member stays eligible if, for at least one of its
-    skills, no on-shift colleague of the same role at the hospital has it.
+    Holdover: an off-shift member stays eligible if, for at least one skill the
+    engine assigns by (``public_rules.assignable_skills``: only ``emergency``
+    for nurses), no on-shift colleague of the same role at the hospital has it.
     """
     if member.on_shift:
         return True
@@ -205,7 +207,7 @@ def is_eligible(member: StaffView, colleagues: Sequence[StaffView]) -> bool:
         if other.on_shift and other.role == member.role and other.staff_id != member.staff_id
         for skill in other.skills
     }
-    return any(skill not in covered for skill in member.skills)
+    return any(skill not in covered for skill in assignable_skills(member.role, member.skills))
 
 
 def _staff_ratio(view: PublicView, role: StaffRole) -> tuple[int, int]:
@@ -219,10 +221,10 @@ def _staff_ratio(view: PublicView, role: StaffRole) -> tuple[int, int]:
     return load, capacity
 
 
-def _mean_ratio(pairs: Iterable[tuple[float, float]]) -> float:
-    """Mean of ``num / den`` over pairs with a positive denominator (0.0 if none)."""
+def _mean_ratio(pairs: Iterable[tuple[float, float]]) -> float | None:
+    """Mean of ``num / den`` over pairs with a positive denominator (None if none)."""
     ratios = [num / den for num, den in pairs if den > 0]
-    return float(np.mean(ratios)) if ratios else 0.0
+    return float(np.mean(ratios)) if ratios else None
 
 
 def _utilisation_metrics(outcomes: RunOutcomes, records: Sequence[LogRecord]) -> dict[str, object]:
@@ -370,13 +372,25 @@ def _float_competition(records: Sequence[LogRecord]) -> int:
     return len(competing)
 
 
+def thread_resolution(thread: Sequence[Message]) -> str | None:
+    """Resolution of a thread: that of its last message carrying a ``CommitAction``.
+
+    Args:
+        thread: The thread's messages in log order.
+
+    Returns:
+        The ``Resolution`` value, or None if no message carries a ``CommitAction``.
+    """
+    commits = [m.proposed_action for m in thread if isinstance(m.proposed_action, CommitAction)]
+    return commits[-1].resolution.value if commits else None
+
+
 def _resolutions(threads: Mapping[str, Sequence[Message]]) -> dict[str, int]:
-    """Counts the resolution of each thread's last ``CommitAction`` message."""
+    """Counts ``thread_resolution`` over the threads that have one."""
     counts = dict.fromkeys((r.value for r in Resolution), 0)
     for thread in threads.values():
-        commits = [m.proposed_action for m in thread if isinstance(m.proposed_action, CommitAction)]
-        if commits:
-            counts[commits[-1].resolution.value] += 1
+        if (resolution := thread_resolution(thread)) is not None:
+            counts[resolution] += 1
     return counts
 
 

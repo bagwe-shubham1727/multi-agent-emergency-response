@@ -14,7 +14,7 @@ a 3.5 MB event log; an LLM run takes 4 to 7 minutes and costs about $0.30.
 - **One Vercel project, two services** (`vercel.json`): Next.js (`web/`) for the UI and
   FastAPI (`server/main.py`) as a Python function for `/api/*`. One domain, no CORS.
 - **The engine is not rewritten.** The API calls `emergency_sim.evaluation.runner.run_simulation`
-  directly, so the 830 existing tests keep covering the logic the site serves.
+  directly, so the existing tests keep covering the logic the site serves.
 - **Slim function bundle.** Core dependencies in `pyproject.toml` are only what a run needs
   (openai-agents, openai, pydantic, numpy, fastapi): 75 MB installed. Streamlit, Plotly and
   pandas are the `dashboard` extra. `requirements.txt` (the full local pin list) and the 217 MB

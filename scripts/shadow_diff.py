@@ -7,7 +7,10 @@ import sys
 from collections import Counter
 
 from emergency_sim.domain.agent_io import (
-    AllocationInput, AssessmentInput, DispatchInput, HospitalInput,
+    AllocationInput,
+    AssessmentInput,
+    DispatchInput,
+    HospitalInput,
 )
 from emergency_sim.policies.allocation import allocate
 from emergency_sim.policies.assessment import assess

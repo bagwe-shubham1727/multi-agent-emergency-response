@@ -34,11 +34,10 @@ from dashboard.replay import (
     RunLog,
     ThreadSummary,
     condition_sort_key,
+    eligible_staff,
     incident_severity,
     scenario_sort_key,
     triage_counts,
-    unit_intervals,
-    utilisation_series,
 )
 from emergency_sim import geo
 from emergency_sim.domain.enums import IncidentStatus, StaffRole, UnitClass, UnitStatus
@@ -409,7 +408,7 @@ def ambulance_timeline(run: RunLog, t: float | None = None) -> go.Figure:
     Returns:
         One horizontal-bar trace per status group present.
     """
-    intervals = unit_intervals(run)
+    intervals = run.intervals
     if not intervals:
         return empty_figure("Unit status timeline", "No snapshots in this log.")
     labels = sorted({i.unit_label for i in intervals}, reverse=True)
@@ -468,7 +467,7 @@ def _staff_bars(view: PublicView, role: StaffRole) -> tuple[list[str], list[int]
     """Per-hospital (plus float pool) categories, load, capacity and float notes of one role."""
     names, load, cap, notes = [], [], [], []
     for h in view.hospitals:
-        members = [s for s in h.staff if s.role is role and (s.on_shift or s.load > 0)]
+        members = eligible_staff(h, role)  # same rule as the resource tiles and utilisation
         lent = sum(s.home != h.hospital_id for s in members)
         names.append(h.hospital_id)
         load.append(sum(s.load for s in members))
@@ -525,7 +524,7 @@ def resource_timeseries(run: RunLog, t: float | None = None) -> go.Figure:
     Returns:
         One line trace per resource class.
     """
-    rows = utilisation_series(run)
+    rows = run.utilisation
     if not rows:
         return empty_figure("Resource utilisation over time", "No snapshots in this log.")
     fig = go.Figure()

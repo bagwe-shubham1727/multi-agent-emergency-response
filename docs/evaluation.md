@@ -7,7 +7,8 @@ This document has two parts.
 - **Part A: held-out evaluation** (sections 1 to 9): method, results on the evaluation seeds,
   ablations, interpretation, threats to validity, the code review that changed the evaluation,
   the superseded first results, next steps, and (section 9) the same agents run with a real LLM.
-  The offline evaluation was run once, after development and the review fixes were frozen.
+  The offline evaluation was run after development was frozen, and re-run in full after each
+  code review (sections 6.4 and 6.5).
 - **Part B: change log during development** (dev seeds 1 to 5 only): how the agent conditions
   were debugged and what changed before the first evaluation. It is kept as written by the
   debugging agent. Its numbers come from the data before the caller-wording fix (section 6), so
@@ -23,7 +24,8 @@ project's own `emergency_sim.evaluation.report.paired_differences` on `load_resu
 **Read section 6 first if you saw the earlier results.** A code review found that the caller
 reports leaked hidden truth to the agents. The data generator, the baselines and the ablation
 semantics were fixed, and the evaluation was re-run. The first results (378 runs) are superseded;
-section 7 lists them.
+section 7 lists them. A second review (section 6.5) fixed simulator and metric bugs, and all 441
+offline runs were re-run again; the results in sections 2 to 5 are from that re-run.
 
 # Part A: held-out evaluation
 
@@ -93,6 +95,9 @@ deteriorated = deterioration time + 30 min; YELLOW = report + window; GREEN = re
 The hidden windows are used only for scoring. Agents and baselines see only public nominal
 windows.
 
+A rate with an empty denominator (for example RED in window when `R` is empty) is undefined and
+left out of the means, not counted as 0. No offline run has one (n = 21 in every cell).
+
 ### 1.3 Seeds and protocol
 
 - **Data.** Generator 1.2.0: caller-report wording has seeded noise (`docs/simulation_design.md`,
@@ -101,14 +106,17 @@ windows.
 - **Dev seeds 1 to 5**: the only seeds used for debugging and for every change (Part B).
 - **Eval seeds 7380 and 1001 to 1020** (21 worlds per scenario): fixed in the plan
   (`docs/implementation_plan.md`, 8.3) before any result.
-- Grid: 3 scenarios × 7 conditions × 21 seeds × 1 repeat = **441 runs**, offline backend, run once
-  with the command in the README. 0 fallbacks and 0 controller omissions in every run.
+- Grid: 3 scenarios × 7 conditions × 21 seeds × 1 repeat = **441 runs**, offline backend, run
+  with the command in the README and re-run in full after each review (sections 6.4 and 6.5).
+  0 fallbacks and 0 controller omissions in every run.
 - One repeat suffices offline because the offline backend is deterministic: the same spec gives
   byte-identical logs.
 - **Paired comparisons.** For each scenario and seed, both conditions run on the identical world
   (same incidents, victims, caller reports, hidden windows, resources). The difference is
-  treatment − baseline. W/T/L counts runs where the treatment is better / equal / worse. The
-  p-value is the exact two-sided sign test (binomial, p = 0.5, ties excluded).
+  treatment − baseline. Repeats of a seed are averaged first, so there is one pair per seed
+  (offline has one repeat, so a seed is one run). W/T/L counts seeds where the treatment is
+  better / equal / worse. The p-value is the exact two-sided sign test (binomial, p = 0.5, ties
+  excluded).
 - Cells in the condition tables are mean ± std (ddof = 1) over the 21 runs.
 
 ### 1.4 What the offline results measure
@@ -130,22 +138,22 @@ section 9.
 | b0 | 21 | 0.894 ± 0.125 | 0.471 ± 0.203 | 0.685 ± 0.130 | 1.33 ± 1.62 | 17.0 ± 7.0 | 0.5 ± 1.3 | 0.0 ± 0.0 |
 | b0-cues | 21 | 0.865 ± 0.157 | 0.486 ± 0.206 | 0.671 ± 0.158 | 1.43 ± 1.75 | 16.8 ± 5.6 | 0.5 ± 1.3 | 0.0 ± 0.0 |
 | b1 | 21 | 0.894 ± 0.128 | 0.505 ± 0.215 | 0.694 ± 0.158 | 1.24 ± 1.67 | 16.1 ± 4.5 | 0.4 ± 1.1 | 0.3 ± 0.6 |
-| full | 21 | 0.905 ± 0.118 | 0.565 ± 0.185 | 0.727 ± 0.148 | 1.00 ± 1.45 | 15.1 ± 3.8 | 0.4 ± 1.1 | 2.1 ± 2.0 |
-| full-no-float | 21 | 0.905 ± 0.118 | 0.565 ± 0.185 | 0.727 ± 0.148 | 1.00 ± 1.45 | 15.1 ± 3.8 | 0.4 ± 1.1 | 2.0 ± 2.0 |
-| full-no-diversion | 21 | 0.877 ± 0.148 | 0.518 ± 0.215 | 0.692 ± 0.171 | 1.43 ± 2.11 | 16.0 ± 4.6 | 0.4 ± 1.1 | 1.4 ± 1.5 |
+| full | 21 | 0.905 ± 0.118 | 0.565 ± 0.185 | 0.727 ± 0.148 | 1.00 ± 1.45 | 15.0 ± 3.7 | 0.4 ± 1.1 | 2.0 ± 2.0 |
+| full-no-float | 21 | 0.905 ± 0.118 | 0.565 ± 0.185 | 0.727 ± 0.148 | 1.00 ± 1.45 | 15.0 ± 3.7 | 0.4 ± 1.1 | 2.0 ± 2.0 |
+| full-no-diversion | 21 | 0.877 ± 0.148 | 0.518 ± 0.215 | 0.692 ± 0.171 | 1.43 ± 2.11 | 16.0 ± 4.6 | 0.4 ± 1.1 | 1.3 ± 1.4 |
 | full-no-escalation | 21 | 0.893 ± 0.129 | 0.505 ± 0.215 | 0.693 ± 0.159 | 1.24 ± 1.67 | 16.1 ± 4.5 | 0.4 ± 1.1 | 0.4 ± 0.7 |
 
-**surge** (mean 40.76 patients per run, 14.67 to 15.62 RED)
+**surge** (mean 40.76 patients per run, 14.67 to 15.57 RED)
 
 | Condition | n | Served rate | RED in window | Survival score | Unserved RED | Response (min) | Door-to-doctor (min) | Conflicts |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | b0 | 21 | 0.852 ± 0.124 | 0.319 ± 0.161 | 0.585 ± 0.143 | 2.76 ± 2.57 | 32.1 ± 12.4 | 0.9 ± 1.3 | 0.0 ± 0.0 |
 | b0-cues | 21 | 0.783 ± 0.171 | 0.312 ± 0.157 | 0.535 ± 0.175 | 4.00 ± 4.18 | 30.5 ± 11.9 | 1.2 ± 1.6 | 0.0 ± 0.0 |
-| b1 | 21 | 0.807 ± 0.151 | 0.350 ± 0.205 | 0.571 ± 0.179 | 3.52 ± 3.54 | 27.8 ± 9.1 | 0.4 ± 0.6 | 3.3 ± 2.4 |
-| full | 21 | 0.796 ± 0.168 | 0.357 ± 0.189 | 0.571 ± 0.177 | 3.81 ± 4.12 | 25.6 ± 7.4 | 0.4 ± 0.5 | 9.6 ± 3.1 |
-| full-no-float | 21 | 0.786 ± 0.165 | 0.357 ± 0.185 | 0.563 ± 0.177 | 4.05 ± 4.13 | 25.2 ± 7.4 | 0.5 ± 0.7 | 9.1 ± 3.0 |
-| full-no-diversion | 21 | 0.793 ± 0.165 | 0.365 ± 0.190 | 0.573 ± 0.175 | 3.86 ± 4.11 | 25.9 ± 7.4 | 0.4 ± 0.5 | 8.1 ± 3.1 |
-| full-no-escalation | 21 | 0.809 ± 0.145 | 0.346 ± 0.214 | 0.573 ± 0.179 | 3.38 ± 3.43 | 27.6 ± 9.2 | 0.3 ± 0.5 | 3.0 ± 2.2 |
+| b1 | 21 | 0.807 ± 0.151 | 0.350 ± 0.205 | 0.571 ± 0.179 | 3.52 ± 3.54 | 27.8 ± 9.1 | 0.4 ± 0.6 | 3.1 ± 2.3 |
+| full | 21 | 0.809 ± 0.154 | 0.367 ± 0.186 | 0.580 ± 0.170 | 3.33 ± 3.31 | 26.3 ± 8.1 | 0.4 ± 0.5 | 9.0 ± 3.2 |
+| full-no-float | 21 | 0.799 ± 0.152 | 0.367 ± 0.183 | 0.572 ± 0.170 | 3.57 ± 3.36 | 25.9 ± 8.1 | 0.5 ± 0.6 | 8.7 ± 3.1 |
+| full-no-diversion | 21 | 0.806 ± 0.149 | 0.372 ± 0.187 | 0.580 ± 0.168 | 3.38 ± 3.26 | 26.6 ± 7.9 | 0.4 ± 0.5 | 7.8 ± 3.0 |
+| full-no-escalation | 21 | 0.809 ± 0.145 | 0.346 ± 0.214 | 0.573 ± 0.179 | 3.38 ± 3.43 | 27.6 ± 9.2 | 0.3 ± 0.5 | 2.8 ± 2.0 |
 
 **constrained** (same incidents as surge, fewer resources; 15.76 to 16.67 RED)
 
@@ -153,17 +161,17 @@ section 9.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | b0 | 21 | 0.772 ± 0.132 | 0.271 ± 0.114 | 0.506 ± 0.134 | 4.19 ± 3.03 | 38.9 ± 11.6 | 2.7 ± 2.5 | 0.0 ± 0.0 |
 | b0-cues | 21 | 0.714 ± 0.155 | 0.260 ± 0.141 | 0.459 ± 0.155 | 5.14 ± 3.75 | 34.0 ± 10.0 | 3.2 ± 2.6 | 0.0 ± 0.0 |
-| b1 | 21 | 0.734 ± 0.160 | 0.306 ± 0.166 | 0.502 ± 0.164 | 4.90 ± 3.83 | 33.5 ± 8.7 | 1.4 ± 1.3 | 5.1 ± 2.4 |
-| full | 21 | 0.740 ± 0.174 | 0.347 ± 0.169 | 0.526 ± 0.172 | 4.95 ± 3.90 | 30.2 ± 7.6 | 1.0 ± 1.1 | 11.9 ± 2.5 |
-| full-no-float | 21 | 0.719 ± 0.168 | 0.315 ± 0.162 | 0.499 ± 0.167 | 5.24 ± 3.83 | 30.3 ± 7.6 | 1.6 ± 1.3 | 12.4 ± 2.6 |
-| full-no-diversion | 21 | 0.755 ± 0.178 | 0.350 ± 0.170 | 0.535 ± 0.176 | 4.67 ± 3.98 | 30.5 ± 7.3 | 1.1 ± 1.0 | 10.7 ± 2.7 |
-| full-no-escalation | 21 | 0.744 ± 0.166 | 0.315 ± 0.149 | 0.514 ± 0.163 | 4.81 ± 3.67 | 32.6 ± 9.6 | 0.9 ± 0.9 | 5.0 ± 2.3 |
+| b1 | 21 | 0.734 ± 0.160 | 0.306 ± 0.166 | 0.502 ± 0.164 | 4.90 ± 3.83 | 33.5 ± 8.7 | 1.4 ± 1.3 | 4.9 ± 2.0 |
+| full | 21 | 0.744 ± 0.176 | 0.352 ± 0.166 | 0.530 ± 0.171 | 4.90 ± 4.04 | 30.0 ± 7.6 | 1.0 ± 1.1 | 11.4 ± 2.5 |
+| full-no-float | 21 | 0.723 ± 0.170 | 0.320 ± 0.164 | 0.503 ± 0.167 | 5.19 ± 3.92 | 30.1 ± 7.6 | 1.5 ± 1.3 | 12.0 ± 2.6 |
+| full-no-diversion | 21 | 0.759 ± 0.178 | 0.352 ± 0.170 | 0.538 ± 0.176 | 4.62 ± 4.07 | 30.5 ± 7.6 | 1.0 ± 1.1 | 10.4 ± 2.4 |
+| full-no-escalation | 21 | 0.744 ± 0.166 | 0.315 ± 0.149 | 0.514 ± 0.163 | 4.81 ± 3.67 | 32.6 ± 9.6 | 0.9 ± 0.9 | 4.6 ± 1.8 |
 
 The number of REDs differs between conditions because YELLOWs that deteriorate become RED.
 
 ### 2.2 Paired comparisons (from `results/paired.csv`)
 
-Each cell is **mean difference · W/T/L · sign-test p**, n = 21 runs. Columns follow the
+Each cell is **mean difference · W/T/L · sign-test p**, n = 21 seeds. Columns follow the
 decomposition (information, coordination, negotiation), then the combined pairs. A p of 0.0000
 means p < 0.00005. Conflicts rise in every agent comparison by construction (B0 and B0-cues have
 no messages); they are in `summary.md` and are omitted here. "RED response" and "Deteriorated"
@@ -177,36 +185,36 @@ are in `paired.csv` only.
 | RED in window (rate) | +0.015 · 4/12/5 · 1.0000 | +0.019 · 5/12/4 · 1.0000 | +0.060 · 5/16/0 · 0.0625 | +0.079 · 8/11/2 · 0.1094 | +0.095 · 11/7/3 · 0.0574 | +0.034 · 8/8/5 · 0.5811 |
 | Survival score | -0.015 · 4/11/6 · 0.7539 | +0.023 · 6/11/4 · 0.7539 | +0.033 · 6/13/2 · 0.2891 | +0.056 · 9/9/3 · 0.1460 | +0.042 · 11/5/5 · 0.2101 | +0.008 · 9/7/5 · 0.4240 |
 | Unserved RED | +0.095 · 1/17/3 · 0.6250 | -0.190 · 5/15/1 · 0.2188 | -0.238 · 2/18/1 · 1.0000 | -0.429 · 5/16/0 · 0.0625 | -0.333 · 6/13/2 · 0.2891 | -0.095 · 5/14/2 · 0.4531 |
-| Response (min) | -0.181 · 7/4/10 · 0.6291 | -0.665 · 11/3/7 · 0.4807 | -0.995 · 6/11/4 · 0.7539 | -1.660 · 12/2/7 · 0.3593 | -1.841 · 12/0/9 · 0.6636 | -0.846 · 10/1/10 · 1.0000 |
+| Response (min) | -0.181 · 7/4/10 · 0.6291 | -0.665 · 11/3/7 · 0.4807 | -1.070 · 7/11/3 · 0.3438 | -1.735 · 13/2/6 · 0.1671 | -1.916 · 12/0/9 · 0.6636 | -0.846 · 10/1/10 · 1.0000 |
 | Door-to-doctor (min) | +0.001 · 1/19/1 · 1.0000 | -0.119 · 4/15/2 · 0.6875 | +0.045 · 2/15/4 · 0.6875 | -0.074 · 4/14/3 · 1.0000 | -0.073 · 4/14/3 · 1.0000 | -0.118 · 4/14/3 · 1.0000 |
-| RED response (min) | -1.156 · 9/4/8 · 1.0000 | -1.234 · 13/3/5 · 0.0963 | -3.134 · 7/12/2 · 0.1797 | -4.368 · 16/2/3 · 0.0044 | -5.524 · 18/0/3 · 0.0015 | -2.390 · 14/1/6 · 0.1153 |
+| RED response (min) | -1.156 · 9/4/8 · 1.0000 | -1.234 · 13/3/5 · 0.0963 | -3.240 · 7/13/1 · 0.0703 | -4.474 · 16/2/3 · 0.0044 | -5.630 · 18/0/3 · 0.0015 | -2.390 · 14/1/6 · 0.1153 |
 | Deteriorated | +0.095 · 0/19/2 · 0.5000 | +0.048 · 0/20/1 · 1.0000 | -0.048 · 1/20/0 · 1.0000 | +0.000 · 0/21/0 · 1.0000 | +0.095 · 0/19/2 · 0.5000 | +0.143 · 0/18/3 · 0.2500 |
 
 **surge**
 
 | Metric | B0-cues vs B0 | B1 vs B0-cues | Full vs B1 | Full vs B0-cues | Full vs B0 | B1 vs B0 |
 |---|---:|---:|---:|---:|---:|---:|
-| Served rate | -0.069 · 1/9/11 · 0.0063 | +0.024 · 11/5/5 · 0.2101 | -0.011 · 5/8/8 · 0.5811 | +0.012 · 10/5/6 · 0.4545 | -0.056 · 5/6/10 · 0.3018 | -0.045 · 5/6/10 · 0.3018 |
-| RED in window (rate) | -0.007 · 7/6/8 · 1.0000 | +0.038 · 10/5/6 · 0.4545 | +0.008 · 9/7/5 · 0.4240 | +0.045 · 13/3/5 · 0.0963 | +0.039 · 10/6/5 · 0.3018 | +0.031 · 8/5/8 · 1.0000 |
-| Survival score | -0.049 · 3/3/15 · 0.0075 | +0.035 · 11/4/6 · 0.3323 | +0.000 · 10/4/7 · 0.6291 | +0.036 · 15/2/4 · 0.0192 | -0.013 · 9/2/10 · 1.0000 | -0.014 · 6/4/11 · 0.3323 |
-| Unserved RED | +1.238 · 3/11/7 · 0.3438 | -0.476 · 7/9/5 · 0.7744 | +0.286 · 3/12/6 · 0.5078 | -0.190 · 9/8/4 · 0.2668 | +1.048 · 4/9/8 · 0.3877 | +0.762 · 4/9/8 · 0.3877 |
-| Response (min) | -1.637 · 14/1/6 · 0.1153 | -2.740 · 15/0/6 · 0.0784 | -2.164 · 13/0/8 · 0.3833 | -4.903 · 12/0/9 · 0.6636 | -6.540 · 15/0/6 · 0.0784 | -4.377 · 14/0/7 · 0.1892 |
-| Door-to-doctor (min) | +0.320 · 5/5/11 · 0.2101 | -0.781 · 15/5/1 · 0.0005 | -0.086 · 6/10/5 · 1.0000 | -0.867 · 15/4/2 · 0.0023 | -0.548 · 12/4/5 · 0.1435 | -0.461 · 13/5/3 · 0.0213 |
-| RED response (min) | -2.908 · 14/1/6 · 0.1153 | +0.375 · 10/0/11 · 1.0000 | -3.814 · 16/0/5 · 0.0266 | -3.439 · 16/0/5 · 0.0266 | -6.347 · 17/0/4 · 0.0072 | -2.533 · 15/0/6 · 0.0784 |
-| Deteriorated | +0.905 · 2/10/9 · 0.0654 | -0.333 · 7/8/6 · 1.0000 | +0.143 · 2/14/5 · 0.4531 | -0.190 · 7/9/5 · 0.7744 | +0.714 · 1/12/8 · 0.0391 | +0.571 · 1/12/8 · 0.0391 |
+| Served rate | -0.069 · 1/9/11 · 0.0063 | +0.024 · 11/5/5 · 0.2101 | +0.002 · 6/8/7 · 1.0000 | +0.025 · 10/5/6 · 0.4545 | -0.043 · 5/6/10 · 0.3018 | -0.045 · 5/6/10 · 0.3018 |
+| RED in window (rate) | -0.007 · 7/6/8 · 1.0000 | +0.038 · 10/5/6 · 0.4545 | +0.017 · 10/7/4 · 0.1796 | +0.055 · 15/3/3 · 0.0075 | +0.048 · 11/6/4 · 0.1185 | +0.031 · 8/5/8 · 1.0000 |
+| Survival score | -0.049 · 3/3/15 · 0.0075 | +0.035 · 11/4/6 · 0.3323 | +0.009 · 11/4/6 · 0.3323 | +0.044 · 16/2/3 · 0.0044 | -0.005 · 10/2/9 · 1.0000 | -0.014 · 6/4/11 · 0.3323 |
+| Unserved RED | +1.238 · 3/11/7 · 0.3438 | -0.476 · 7/9/5 · 0.7744 | -0.190 · 4/12/5 · 1.0000 | -0.667 · 9/8/4 · 0.2668 | +0.571 · 5/8/8 · 0.5811 | +0.762 · 4/9/8 · 0.3877 |
+| Response (min) | -1.637 · 14/1/6 · 0.1153 | -2.740 · 15/0/6 · 0.0784 | -1.439 · 12/0/9 · 0.6636 | -4.179 · 12/0/9 · 0.6636 | -5.816 · 15/0/6 · 0.0784 | -4.377 · 14/0/7 · 0.1892 |
+| Door-to-doctor (min) | +0.320 · 5/5/11 · 0.2101 | -0.781 · 15/5/1 · 0.0005 | -0.094 · 6/10/5 · 1.0000 | -0.875 · 15/4/2 · 0.0023 | -0.555 · 12/4/5 · 0.1435 | -0.461 · 13/5/3 · 0.0213 |
+| RED response (min) | -2.908 · 14/1/6 · 0.1153 | +0.375 · 10/0/11 · 1.0000 | -3.863 · 16/0/5 · 0.0266 | -3.488 · 17/0/4 · 0.0072 | -6.395 · 17/0/4 · 0.0072 | -2.533 · 15/0/6 · 0.0784 |
+| Deteriorated | +0.905 · 2/10/9 · 0.0654 | -0.333 · 7/8/6 · 1.0000 | +0.095 · 3/13/5 · 0.7266 | -0.238 · 7/10/4 · 0.5488 | +0.667 · 1/12/8 · 0.0391 | +0.571 · 1/12/8 · 0.0391 |
 
 **constrained**
 
 | Metric | B0-cues vs B0 | B1 vs B0-cues | Full vs B1 | Full vs B0-cues | Full vs B0 | B1 vs B0 |
 |---|---:|---:|---:|---:|---:|---:|
-| Served rate | -0.058 · 3/5/13 · 0.0213 | +0.020 · 11/3/7 · 0.4807 | +0.006 · 9/5/7 · 0.8036 | +0.026 · 13/4/4 · 0.0490 | -0.033 · 8/4/9 · 1.0000 | -0.038 · 5/3/13 · 0.0963 |
-| RED in window (rate) | -0.011 · 6/4/11 · 0.3323 | +0.046 · 13/2/6 · 0.1671 | +0.041 · 11/6/4 · 0.1185 | +0.087 · 15/3/3 · 0.0075 | +0.076 · 13/1/7 · 0.2632 | +0.035 · 10/3/8 · 0.8145 |
-| Survival score | -0.046 · 5/4/12 · 0.1435 | +0.042 · 15/0/6 · 0.0784 | +0.024 · 14/2/5 · 0.0636 | +0.066 · 17/1/3 · 0.0026 | +0.020 · 14/0/7 · 0.1892 | -0.004 · 10/0/11 · 1.0000 |
-| Unserved RED | +0.952 · 3/7/11 · 0.0574 | -0.238 · 11/3/7 · 0.4807 | +0.048 · 6/7/8 · 0.7905 | -0.190 · 12/3/6 · 0.2379 | +0.762 · 5/7/9 · 0.4240 | +0.714 · 7/4/10 · 0.6291 |
-| Response (min) | -4.848 · 15/1/5 · 0.0414 | -0.499 · 12/0/9 · 0.6636 | -3.347 · 18/0/3 · 0.0015 | -3.846 · 14/0/7 · 0.1892 | -8.694 · 18/0/3 · 0.0015 | -5.347 · 19/0/2 · 0.0002 |
-| Door-to-doctor (min) | +0.570 · 5/2/14 · 0.0636 | -1.846 · 16/1/4 · 0.0118 | -0.368 · 11/1/9 · 0.8238 | -2.214 · 19/1/1 · 0.0000 | -1.644 · 17/0/4 · 0.0072 | -1.276 · 15/0/6 · 0.0784 |
-| RED response (min) | -2.991 · 12/1/8 · 0.5034 | +0.198 · 9/0/12 · 0.6636 | -4.195 · 13/0/8 · 0.3833 | -3.997 · 14/0/7 · 0.1892 | -6.987 · 16/0/5 · 0.0266 | -2.793 · 12/0/9 · 0.6636 |
-| Deteriorated | +0.762 · 3/7/11 · 0.0574 | -0.143 · 9/6/6 · 0.6072 | +0.333 · 2/11/8 · 0.1094 | +0.190 · 5/7/9 · 0.4240 | +0.952 · 4/4/13 · 0.0490 | +0.619 · 5/4/12 · 0.1435 |
+| Served rate | -0.058 · 3/5/13 · 0.0213 | +0.020 · 11/3/7 · 0.4807 | +0.010 · 10/5/6 · 0.4545 | +0.030 · 12/4/5 · 0.1435 | -0.028 · 7/5/9 · 0.8036 | -0.038 · 5/3/13 · 0.0963 |
+| RED in window (rate) | -0.011 · 6/4/11 · 0.3323 | +0.046 · 13/2/6 · 0.1671 | +0.046 · 13/5/3 · 0.0213 | +0.092 · 17/3/1 · 0.0001 | +0.081 · 15/1/5 · 0.0414 | +0.035 · 10/3/8 · 0.8145 |
+| Survival score | -0.046 · 5/4/12 · 0.1435 | +0.042 · 15/0/6 · 0.0784 | +0.028 · 15/2/4 · 0.0192 | +0.071 · 18/1/2 · 0.0004 | +0.024 · 15/0/6 · 0.0784 | -0.004 · 10/0/11 · 1.0000 |
+| Unserved RED | +0.952 · 3/7/11 · 0.0574 | -0.238 · 11/3/7 · 0.4807 | +0.000 · 6/7/8 · 0.7905 | -0.238 · 11/4/6 · 0.3323 | +0.714 · 4/8/9 · 0.2668 | +0.714 · 7/4/10 · 0.6291 |
+| Response (min) | -4.848 · 15/1/5 · 0.0414 | -0.499 · 12/0/9 · 0.6636 | -3.532 · 18/0/3 · 0.0015 | -4.030 · 14/0/7 · 0.1892 | -8.879 · 18/0/3 · 0.0015 | -5.347 · 19/0/2 · 0.0002 |
+| Door-to-doctor (min) | +0.570 · 5/2/14 · 0.0636 | -1.846 · 16/1/4 · 0.0118 | -0.403 · 12/1/8 · 0.5034 | -2.249 · 19/1/1 · 0.0000 | -1.679 · 17/0/4 · 0.0072 | -1.276 · 15/0/6 · 0.0784 |
+| RED response (min) | -2.991 · 12/1/8 · 0.5034 | +0.198 · 9/0/12 · 0.6636 | -3.974 · 13/0/8 · 0.3833 | -3.776 · 14/0/7 · 0.1892 | -6.767 · 16/0/5 · 0.0266 | -2.793 · 12/0/9 · 0.6636 |
+| Deteriorated | +0.762 · 3/7/11 · 0.0574 | -0.143 · 9/6/6 · 0.6072 | +0.286 · 2/12/7 · 0.1797 | +0.143 · 5/7/9 · 0.4240 | +0.905 · 4/4/13 · 0.0490 | +0.619 · 5/4/12 · 0.1435 |
 
 ## 3. Ablations
 
@@ -223,27 +231,27 @@ allowing COUNTER with float-staff conditions.
 | RED in window (rate) | +0.000 · 0/21/0 · 1.0000 | +0.048 · 3/18/0 · 0.2500 | +0.060 · 5/16/0 · 0.0625 | +0.000 · 0/21/0 · 1.0000 |
 | Survival score | +0.000 · 0/21/0 · 1.0000 | +0.035 · 4/17/0 · 0.1250 | +0.034 · 6/13/2 · 0.2891 | -0.001 · 0/20/1 · 1.0000 |
 | Unserved RED | +0.000 · 0/21/0 · 1.0000 | -0.429 · 3/18/0 · 0.2500 | -0.238 · 2/18/1 · 1.0000 | +0.000 · 0/21/0 · 1.0000 |
-| Response (min) | +0.000 · 0/21/0 · 1.0000 | -0.891 · 4/15/2 · 0.6875 | -0.995 · 6/11/4 · 0.7539 | +0.000 · 0/21/0 · 1.0000 |
+| Response (min) | +0.000 · 0/21/0 · 1.0000 | -0.988 · 5/15/1 · 0.2188 | -1.070 · 7/11/3 · 0.3438 | +0.000 · 0/21/0 · 1.0000 |
 
 **surge**
 
 | Metric | Full vs no-float | Full vs no-diversion | Full vs no-escalation | no-escalation vs B1 |
 |---|---:|---:|---:|---:|
-| Served rate | +0.010 · 5/15/1 · 0.2188 | +0.003 · 3/17/1 · 0.6250 | -0.014 · 6/7/8 · 0.7905 | +0.002 · 3/15/3 · 1.0000 |
-| RED in window (rate) | -0.000 · 4/15/2 · 0.6875 | -0.008 · 0/18/3 · 0.2500 | +0.011 · 10/6/5 · 0.3018 | -0.004 · 2/17/2 · 1.0000 |
-| Survival score | +0.008 · 5/14/2 · 0.4531 | -0.002 · 1/17/3 · 0.6250 | -0.001 · 11/2/8 · 0.6476 | +0.002 · 3/16/2 · 1.0000 |
-| Unserved RED | -0.238 · 4/16/1 · 0.3750 | -0.048 · 2/18/1 · 1.0000 | +0.429 · 3/11/7 · 0.3438 | -0.143 · 3/18/0 · 0.2500 |
-| Response (min) | +0.357 · 3/15/3 · 1.0000 | -0.316 · 5/13/3 · 0.7266 | -1.972 · 14/0/7 · 0.1892 | -0.192 · 5/13/3 · 0.7266 |
+| Served rate | +0.010 · 5/15/1 · 0.2188 | +0.003 · 3/17/1 · 0.6250 | -0.001 · 7/7/7 · 1.0000 | +0.002 · 3/15/3 · 1.0000 |
+| RED in window (rate) | -0.000 · 4/15/2 · 0.6875 | -0.005 · 1/17/3 · 0.6250 | +0.021 · 11/6/4 · 0.1185 | -0.004 · 2/17/2 · 1.0000 |
+| Survival score | +0.008 · 5/14/2 · 0.4531 | +0.000 · 2/16/3 · 1.0000 | +0.007 · 12/2/7 · 0.3593 | +0.002 · 3/16/2 · 1.0000 |
+| Unserved RED | -0.238 · 4/16/1 · 0.3750 | -0.048 · 2/18/1 · 1.0000 | -0.048 · 4/11/6 · 0.7539 | -0.143 · 3/18/0 · 0.2500 |
+| Response (min) | +0.394 · 3/14/4 · 1.0000 | -0.299 · 5/13/3 · 0.7266 | -1.247 · 13/0/8 · 0.3833 | -0.192 · 5/13/3 · 0.7266 |
 
 **constrained**
 
 | Metric | Full vs no-float | Full vs no-diversion | Full vs no-escalation | no-escalation vs B1 |
 |---|---:|---:|---:|---:|
-| Served rate | +0.021 · 10/10/1 · 0.0117 | -0.015 · 1/14/6 · 0.1250 | -0.005 · 6/6/9 · 0.6072 | +0.010 · 5/14/2 · 0.4531 |
-| RED in window (rate) | +0.033 · 7/13/1 · 0.0703 | -0.003 · 3/15/3 · 1.0000 | +0.032 · 11/6/4 · 0.1185 | +0.009 · 5/13/3 · 0.7266 |
-| Survival score | +0.027 · 13/8/0 · 0.0002 | -0.009 · 3/12/6 · 0.5078 | +0.011 · 12/1/8 · 0.5034 | +0.013 · 6/12/3 · 0.5078 |
-| Unserved RED | -0.286 · 6/11/4 · 0.7539 | +0.286 · 1/16/4 · 0.3750 | +0.143 · 6/4/11 · 0.3323 | -0.095 · 4/14/3 · 1.0000 |
-| Response (min) | -0.146 · 6/9/6 · 1.0000 | -0.309 · 4/11/6 · 0.7539 | -2.407 · 15/0/6 · 0.0784 | -0.941 · 8/11/2 · 0.1094 |
+| Served rate | +0.021 · 10/10/1 · 0.0117 | -0.015 · 1/14/6 · 0.1250 | -0.000 · 6/7/8 · 0.7905 | +0.010 · 5/14/2 · 0.4531 |
+| RED in window (rate) | +0.033 · 7/13/1 · 0.0703 | +0.000 · 4/14/3 · 1.0000 | +0.037 · 12/7/2 · 0.0129 | +0.009 · 5/13/3 · 0.7266 |
+| Survival score | +0.027 · 12/9/0 · 0.0005 | -0.008 · 3/13/5 · 0.7266 | +0.016 · 13/2/6 · 0.1671 | +0.013 · 6/12/3 · 0.5078 |
+| Unserved RED | -0.286 · 7/10/4 · 0.5488 | +0.286 · 1/16/4 · 0.3750 | +0.095 · 5/5/11 · 0.2101 | -0.095 · 4/14/3 · 1.0000 |
+| Response (min) | -0.071 · 5/9/7 · 0.7744 | -0.484 · 4/11/6 · 0.7539 | -2.591 · 15/0/6 · 0.0784 | -0.941 · 8/11/2 · 0.1094 |
 
 In normal, Full and full-no-float give identical outcome metrics in all 21 runs. Full lent a
 float staff member in one run there (mean 0.05), with no effect on the metrics.
@@ -253,20 +261,20 @@ float staff member in one run there (mean 0.05), with no effect on the metrics.
 | Scenario | Condition | Agent calls | Messages | ESCALATE msgs | Bed rejections | Float-staff cases | Float-staff competition | Reserve-release cases | Unit-contention cases | No-accepting-hospital cases | Forced admissions | Float staff lent | Diversions |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | normal | b1 | 75.4 | 77.2 | 0.00 | 0.33 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
-| normal | full | 76.5 | 80.1 | 2.00 | 0.05 | 0.05 | 0.00 | 0.24 | 1.76 | 0.00 | 0.00 | 0.05 | 0.52 |
-| normal | full-no-float | 76.4 | 80.0 | 2.00 | 0.05 | 0.00 | 0.00 | 0.24 | 1.76 | 0.00 | 0.00 | 0.00 | 0.52 |
-| normal | full-no-diversion | 76.3 | 78.2 | 1.29 | 0.05 | 0.05 | 0.00 | 0.19 | 1.10 | 0.00 | 0.00 | 0.05 | 0.00 |
-| normal | full-no-escalation | 75.5 | 77.8 | 0.00 | 0.24 | 0.19 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.10 | 0.00 |
-| surge | b1 | 118.5 | 125.0 | 0.00 | 3.29 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.29 | 0.00 | 0.00 |
-| surge | full | 123.8 | 132.6 | 8.00 | 0.76 | 0.90 | 0.19 | 1.52 | 6.38 | 0.10 | 0.00 | 0.48 | 0.57 |
-| surge | full-no-float | 124.3 | 130.0 | 7.48 | 1.67 | 0.00 | 0.00 | 1.24 | 6.19 | 0.05 | 0.00 | 0.00 | 0.62 |
-| surge | full-no-diversion | 121.0 | 129.5 | 6.62 | 0.67 | 0.86 | 0.19 | 1.48 | 5.05 | 0.10 | 0.00 | 0.43 | 0.00 |
-| surge | full-no-escalation | 117.6 | 124.9 | 0.00 | 2.24 | 0.71 | 0.00 | 0.00 | 0.00 | 0.00 | 0.19 | 0.43 | 0.00 |
-| constrained | b1 | 117.5 | 121.6 | 0.00 | 5.14 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.43 | 0.00 | 0.00 |
-| constrained | full | 127.6 | 138.8 | 8.81 | 0.90 | 2.52 | 0.10 | 1.76 | 6.57 | 0.43 | 0.00 | 0.67 | 0.67 |
-| constrained | full-no-float | 126.9 | 134.5 | 8.81 | 3.62 | 0.00 | 0.00 | 1.52 | 6.57 | 0.67 | 0.00 | 0.00 | 0.81 |
-| constrained | full-no-diversion | 124.8 | 136.2 | 7.71 | 0.86 | 2.43 | 0.00 | 1.90 | 5.33 | 0.43 | 0.00 | 0.76 | 0.00 |
-| constrained | full-no-escalation | 118.3 | 126.5 | 0.00 | 2.62 | 2.38 | 0.00 | 0.00 | 0.00 | 0.00 | 0.29 | 0.62 | 0.00 |
+| normal | full | 76.2 | 80.0 | 2.00 | 0.00 | 0.05 | 0.00 | 0.24 | 1.76 | 0.00 | 0.00 | 0.05 | 0.52 |
+| normal | full-no-float | 76.2 | 80.0 | 2.00 | 0.05 | 0.00 | 0.00 | 0.24 | 1.76 | 0.00 | 0.00 | 0.00 | 0.52 |
+| normal | full-no-diversion | 76.1 | 78.2 | 1.29 | 0.00 | 0.05 | 0.00 | 0.19 | 1.10 | 0.00 | 0.00 | 0.05 | 0.00 |
+| normal | full-no-escalation | 75.5 | 77.7 | 0.00 | 0.19 | 0.19 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.10 | 0.00 |
+| surge | b1 | 118.3 | 124.6 | 0.00 | 3.10 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.29 | 0.00 | 0.00 |
+| surge | full | 124.0 | 133.0 | 7.62 | 0.48 | 0.95 | 0.19 | 1.48 | 6.05 | 0.10 | 0.00 | 0.52 | 0.57 |
+| surge | full-no-float | 124.6 | 130.8 | 7.10 | 1.62 | 0.00 | 0.00 | 1.19 | 5.86 | 0.05 | 0.00 | 0.00 | 0.62 |
+| surge | full-no-diversion | 122.0 | 130.6 | 6.43 | 0.48 | 0.90 | 0.19 | 1.43 | 4.90 | 0.10 | 0.00 | 0.48 | 0.00 |
+| surge | full-no-escalation | 117.4 | 124.5 | 0.00 | 2.05 | 0.71 | 0.00 | 0.00 | 0.00 | 0.00 | 0.19 | 0.43 | 0.00 |
+| constrained | b1 | 117.3 | 121.1 | 0.00 | 4.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.43 | 0.00 | 0.00 |
+| constrained | full | 126.8 | 137.0 | 8.76 | 0.57 | 2.38 | 0.19 | 1.81 | 6.48 | 0.43 | 0.00 | 0.67 | 0.67 |
+| constrained | full-no-float | 126.3 | 133.5 | 8.71 | 3.29 | 0.00 | 0.00 | 1.57 | 6.48 | 0.62 | 0.00 | 0.00 | 0.81 |
+| constrained | full-no-diversion | 124.7 | 135.2 | 7.67 | 0.67 | 2.38 | 0.00 | 1.86 | 5.33 | 0.43 | 0.00 | 0.76 | 0.00 |
+| constrained | full-no-escalation | 118.0 | 125.7 | 0.00 | 2.19 | 2.38 | 0.00 | 0.00 | 0.00 | 0.00 | 0.29 | 0.62 | 0.00 |
 
 Case columns are `conflicts_by_kind`; "Bed rejections" are threads with a REJECT only. B0 and
 B0-cues have no agent calls or messages. `full-no-escalation` has 0 ESCALATE messages and 0
@@ -280,8 +288,8 @@ reserve-release cases, as the new semantics require.
 |---|---|---|
 | Information (B0-cues vs B0) | Surge: served −0.069 (1/9/11, p = 0.0063), survival −0.049 (3/3/15, p = 0.0075). Constrained: served −0.058 (3/5/13, p = 0.0213), survival −0.046 (n.s.). Response time falls (constrained −4.848 min, p = 0.0414) | **Information alone hurts.** Priority order by noisy caller cues reaches some scenes faster but serves fewer patients |
 | Coordination (B1 vs B0-cues) | Door-to-doctor −0.781 min in surge (15/5/1, p = 0.0005) and −1.846 min in constrained (16/1/4, p = 0.0118). Survival +0.035 (surge) and +0.042 (constrained), n.s. | Hospital agents with staff information and bed reservation get patients to a doctor faster. Outcome gains point the right way but are not significant |
-| Negotiation (Full vs B1) | Constrained: response −3.347 min (18/0/3, p = 0.0015), survival +0.024 (p = 0.0636). Normal: RED in window +0.060 (5/16/0, p = 0.0625) | Counters replace rejections (bed-rejection threads 5.14 → 0.90 per run in constrained); response time falls |
-| Coordination + negotiation (Full vs B0-cues) | Constrained: survival +0.066 (17/1/3, p = 0.0026), RED in window +0.087 (15/3/3, p = 0.0075), door-to-doctor −2.214 (19/1/1). Surge: survival +0.036 (15/2/4, p = 0.0192), door-to-doctor −0.867 (p = 0.0023). Normal: all n.s. | **On the same information, coordination and negotiation help, more under pressure** |
+| Negotiation (Full vs B1) | Constrained: response −3.532 min (18/0/3, p = 0.0015), survival +0.028 (15/2/4, p = 0.0192), RED in window +0.046 (13/5/3, p = 0.0213). Normal: RED in window +0.060 (5/16/0, p = 0.0625). Surge: outcomes n.s. | Counters replace rejections (bed-rejection threads 4.90 → 0.57 per run in constrained); response time falls, and in constrained negotiation raises survival and RED in window |
+| Coordination + negotiation (Full vs B0-cues) | Constrained: survival +0.071 (18/1/2, p = 0.0004), RED in window +0.092 (17/3/1, p = 0.0001), door-to-doctor −2.249 (19/1/1). Surge: survival +0.044 (16/2/3, p = 0.0044), RED in window +0.055 (15/3/3, p = 0.0075), door-to-doctor −0.875 (p = 0.0023). Normal: all n.s. | **On the same information, coordination and negotiation help, more under pressure** |
 
 ### 4.2 Why information alone hurts
 
@@ -294,9 +302,9 @@ reserve-release cases, as the new semantics require.
    reports has no RED (cue recall ≈ 0.875, precision ≈ 0.864 on surge seeds 1–40). Wrongly
    prioritised scenes take units from the rest.
 3. **B0's first-come-first-served order bounds the wait** of every scene, which protects YELLOWs.
-4. **The agents inherit the problem.** Full has more deteriorated victims than B0: +0.714 in surge
-   (1/12/8, p = 0.0391) and +0.952 in constrained (4/4/13, p = 0.0490). Against B0-cues, Full's
-   deterioration difference is small and not significant (−0.190 and +0.190).
+4. **The agents inherit the problem.** Full has more deteriorated victims than B0: +0.667 in surge
+   (1/12/8, p = 0.0391) and +0.905 in constrained (4/4/13, p = 0.0490). Against B0-cues, Full's
+   deterioration difference is small and not significant (−0.238 and +0.143).
 5. **This is the open design issue from the dev-seed diagnosis.** Part B, "Remaining", item 1
    found the same mechanism on dev seeds. The pre-registered fix (D1, expected-loss ordering)
    lowered dev-seed scores and was rejected by the pre-registered rule, so urgency order stayed.
@@ -305,33 +313,35 @@ reserve-release cases, as the new semantics require.
 
 | Metric | normal | surge | constrained |
 |---|---|---|---|
-| Response (min) | −1.841 (12/0/9, p = 0.6636) | −6.540 (15/0/6, p = 0.0784) | −8.694 (18/0/3, p = 0.0015) |
-| RED response (min) | −5.524 (18/0/3, p = 0.0015) | −6.347 (17/0/4, p = 0.0072) | −6.987 (16/0/5, p = 0.0266) |
-| RED in window (rate) | +0.095 (11/7/3, p = 0.0574) | +0.039 (10/6/5, p = 0.3018) | +0.076 (13/1/7, p = 0.2632) |
-| Survival score | +0.042 (11/5/5, p = 0.2101) | −0.013 (9/2/10, p = 1.0000) | +0.020 (14/0/7, p = 0.1892) |
-| Served rate | +0.011 (7/11/3, p = 0.3438) | −0.056 (5/6/10, p = 0.3018) | −0.033 (8/4/9, p = 1.0000) |
-| Unserved RED (victims) | −0.333 (6/13/2, p = 0.2891) | +1.048 (4/9/8, p = 0.3877) | +0.762 (5/7/9, p = 0.4240) |
-| Door-to-doctor (min) | −0.073 (n.s.) | −0.548 (n.s.) | −1.658 (17/0/4, p = 0.0072) |
+| Response (min) | −1.916 (12/0/9, p = 0.6636) | −5.816 (15/0/6, p = 0.0784) | −8.879 (18/0/3, p = 0.0015) |
+| RED response (min) | −5.630 (18/0/3, p = 0.0015) | −6.395 (17/0/4, p = 0.0072) | −6.767 (16/0/5, p = 0.0266) |
+| RED in window (rate) | +0.095 (11/7/3, p = 0.0574) | +0.048 (11/6/4, p = 0.1185) | +0.081 (15/1/5, p = 0.0414) |
+| Survival score | +0.042 (11/5/5, p = 0.2101) | −0.005 (10/2/9, p = 1.0000) | +0.024 (15/0/6, p = 0.0784) |
+| Served rate | +0.011 (7/11/3, p = 0.3438) | −0.043 (5/6/10, p = 0.3018) | −0.028 (7/5/9, p = 0.8036) |
+| Unserved RED (victims) | −0.333 (6/13/2, p = 0.2891) | +0.571 (5/8/8, p = 0.5811) | +0.714 (4/8/9, p = 0.2668) |
+| Door-to-doctor (min) | −0.073 (n.s.) | −0.555 (n.s.) | −1.679 (17/0/4, p = 0.0072) |
 
 - Full reaches scenes and REDs faster than B0 and gets patients to a doctor faster in
   constrained.
-- RED-in-window gains (+0.039 to +0.095) are not significant.
+- RED-in-window gains (+0.048 to +0.095) are significant only in constrained (+0.081, 15/1/5,
+  p = 0.0414, not after Bonferroni); normal (+0.095, p = 0.0574) just misses.
 - Full serves slightly fewer patients than B0 in surge and constrained (not significant).
-- Full leaves more RED victims never treated than B0 in surge (+1.05 per run) and constrained
-  (+0.76), also not significant; W/T/L counts a run as a win when Full has fewer. This is the
+- Full leaves more RED victims never treated than B0 in surge (+0.57 per run) and constrained
+  (+0.71), also not significant; W/T/L counts a seed as a win when Full has fewer. This is the
   brief's "unserved critical incidents" indicator, and on it Full does not beat plain B0.
 - **Plain B0 is a strong baseline**, for the reason in section 4.2: its FCFS order protects
   YELLOW-only scenes. Full recovers the loss that information causes (Full vs B0-cues is
-  positive), but not enough to beat B0 clearly on outcomes.
+  positive), but beats B0 on an outcome only on constrained RED in window, and not on served
+  rate, survival score or unserved RED.
 
 ### 4.4 Ablations
 
 | Mechanism | Evidence | Reading |
 |---|---|---|
-| Float staff | Constrained, Full vs full-no-float: survival +0.027 (13/8/0, p = 0.0002), served +0.021 (10/10/1, p = 0.0117). Bed-rejection threads 3.62 → 0.90 per run | The one mechanism with a clear outcome effect. A lent doctor or nurse turns a rejection into an admission (example: thread NEG-0015, H1 trauma doctor) |
-| Diversion | No significant effect in any scenario. Normal survival +0.035 (4/17/0, p = 0.1250); constrained −0.009 (n.s.) | Rarely used (0.52 to 0.67 diversions per run) |
-| Escalation | Full vs full-no-escalation: no significant outcome effect. Response −1.972 min (surge, p = 0.1892) and −2.407 min (constrained, p = 0.0784); normal RED in window +0.060 (5/16/0, p = 0.0625) | Unit-contention choices often fall between two blocked scenes (Part B, "Remaining", item 3) |
-| Float-staff counters alone | full-no-escalation vs B1: all differences small and n.s. (constrained survival +0.013, p = 0.5078) | Used about as often as in Full (2.38 vs 2.52 float-staff cases per run in constrained), but the gain over B1 is small. The float-staff effect shows only together with the other Full mechanisms; the cause was not analysed |
+| Float staff | Constrained, Full vs full-no-float: survival +0.027 (12/9/0, p = 0.0005), served +0.021 (10/10/1, p = 0.0117). Bed-rejection threads 3.29 → 0.57 per run | The mechanism with the clearest outcome effect. A lent doctor or nurse turns a rejection into an admission (example: thread NEG-0015, H1 trauma doctor) |
+| Diversion | No significant effect in any scenario. Normal survival +0.035 (4/17/0, p = 0.1250); constrained −0.008 (n.s.) | Rarely used (0.52 to 0.67 diversions per run) |
+| Escalation | Full vs full-no-escalation: one significant outcome effect, constrained RED in window +0.037 (12/7/2, p = 0.0129); constrained survival +0.016 (p = 0.1671), n.s. Response −1.247 min (surge, p = 0.3833) and −2.591 min (constrained, p = 0.0784); normal RED in window +0.060 (5/16/0, p = 0.0625) | Helps REDs in constrained; elsewhere unit-contention choices often fall between two blocked scenes (Part B, "Remaining", item 3) |
+| Float-staff counters alone | full-no-escalation vs B1: all differences small and n.s. (constrained survival +0.013, p = 0.5078) | Used as often as in Full (2.38 vs 2.38 float-staff cases per run in constrained), but the gain over B1 is small. The float-staff effect shows only together with the other Full mechanisms; the cause was not analysed |
 
 ### 4.5 Dev seeds vs held-out seeds
 
@@ -347,8 +357,8 @@ the agents were debugged. Only the 21 held-out seeds are used for claims.
 | One city layout | 3 hospitals, 3 stations and capabilities are fixed; seeds vary incidents, victims, occupancy, staff and caller wording only | Results are claims about this layout. Other layouts are future work |
 | Caller-report lexicon | The severity-cue lexicon (`policies.assessment.SEVERITY_CUES`) was written against the generator's own phrasings. Real caller language is more varied | The wording noise limits what the lexicon can recover (recall ≈ 0.875, precision ≈ 0.864). B0-cues uses the same lexicon, so the information is matched across conditions |
 | Noise rates are assumptions | `REPORT_UNDERTRIAGE_P = 0.20` and `REPORT_OVERTRIAGE_P = 0.10` are documented assumptions about telephone triage, not measured values. Other rates would change the value of the information | They were set before the re-run and not tuned to any result. The B0 → B0-cues → B1 → Full decomposition shows which effects depend on the information |
-| Rule-based agents, not an LLM | Results measure the protocol and information sharing, not LLM reasoning | Stated everywhere. LLM backend tested with scripted fake models only; not run (no key) |
-| Multiple comparisons | `summary.md` has 126 paired tests (6 pairs × 7 metrics × 3 scenarios); 32 have p < 0.05 | With Bonferroni (α = 0.05 / 126 ≈ 0.0004), only these remain: the 13 conflict-count tests, constrained Full vs B0-cues door-to-doctor (−2.214 min, 19/1/1) and constrained B1 vs B0 response time (−5.347 min, 19/0/2, p = 0.0002). **No served-rate, RED-in-window or survival-score difference survives.** Outside this family, the float-staff ablation (constrained survival, 13/8/0, p = 0.0002) would also pass. Other p-values are descriptive |
+| Rule-based agents, not an LLM | Results measure the protocol and information sharing, not LLM reasoning | Stated everywhere. The offline grid uses scripted policies; the real-LLM runs (section 9) cover 5 seeds only |
+| Multiple comparisons | `summary.md` has 126 paired tests (6 pairs × 7 metrics × 3 scenarios); 35 have p < 0.05 | With Bonferroni (α = 0.05 / 126 ≈ 0.0004), only these remain: the 13 conflict-count tests, constrained Full vs B0-cues door-to-doctor (−2.249 min, 19/1/1), constrained Full vs B0-cues RED in window (+0.092, 17/3/1, p = 0.0001) and constrained B1 vs B0 response time (−5.347 min, 19/0/2, p = 0.0002). **No served-rate or survival-score difference survives**; constrained Full vs B0-cues survival (18/1/2, p = 0.00040) misses α by a hair. Outside this family, the float-staff ablation (constrained survival, 12/9/0, p = 0.0005) would no longer pass. Other p-values are descriptive |
 | Sign test | Ignores the size of differences and drops ties; low power with many ties | W/T/L and mean differences reported next to every p |
 | Eval seed 7380 seen during development | 7380 is the seed of the committed data. Before the debugging rounds, the control-layer implementer ran all conditions on seeds 1–3 **and 7380** and reported outcome numbers, e.g. constrained served 22 (Full) vs 34 (full-no-escalation) at 7380. That report triggered the unit-contention diagnosis. The end-to-end tests also run on 7380 but assert only structural properties | No rule or parameter was changed on it; debugging used dev seeds only (Part B). Sensitivity check below: excluding 7380 gives the same directions |
 | Eval seeds used twice | The v1 evaluation (section 7) and the reviewer's ablation ran on the same eval seeds before this re-run | No agent policy, B0 rule or parameter was tuned on them. The fixes change the data (wording noise), add a baseline and correct ablation semantics; the noise rates are documented assumptions |
@@ -363,16 +373,20 @@ the agents were debugged. Only the 21 held-out seeds are used for claims.
 | surge | b0-cues vs b0 | Served rate | -0.071 | 1/9/10 | 0.0117 |
 | surge | b0-cues vs b0 | Survival score | -0.050 | 3/3/14 | 0.0127 |
 | constrained | b0-cues vs b0 | Served rate | -0.057 | 3/5/12 | 0.0352 |
-| surge | full vs b0-cues | Survival score | +0.035 | 14/2/4 | 0.0309 |
-| constrained | full vs b0-cues | Survival score | +0.056 | 16/1/3 | 0.0044 |
-| constrained | full vs b0-cues | RED in window | +0.074 | 14/3/3 | 0.0127 |
+| surge | full vs b0-cues | Survival score | +0.043 | 15/2/3 | 0.0075 |
+| surge | full vs b0-cues | RED in window | +0.054 | 14/3/3 | 0.0127 |
+| constrained | full vs b0-cues | Survival score | +0.061 | 17/1/2 | 0.0007 |
+| constrained | full vs b0-cues | RED in window | +0.080 | 16/3/1 | 0.0003 |
 | normal | full vs b0 | RED in window | +0.106 | 11/7/2 | 0.0225 |
-| surge | full vs b0 | Served rate | -0.060 | 4/6/10 | 0.1796 |
-| constrained | full vs b0 | RED in window | +0.067 | 12/1/7 | 0.3593 |
-| constrained | full vs b0 | Response (min) | -8.637 | 17/0/3 | 0.0026 |
-| constrained | full vs b1 | Response (min) | -3.328 | 17/0/3 | 0.0026 |
+| surge | full vs b0 | Served rate | -0.047 | 4/6/10 | 0.1796 |
+| constrained | full vs b0 | RED in window | +0.073 | 14/1/5 | 0.0636 |
+| constrained | full vs b0 | Response (min) | -8.830 | 17/0/3 | 0.0026 |
+| constrained | full vs b1 | Response (min) | -3.522 | 17/0/3 | 0.0026 |
+| constrained | full vs b1 | Survival score | +0.025 | 14/2/4 | 0.0309 |
+| constrained | full vs b1 | RED in window | +0.040 | 12/5/3 | 0.0352 |
 
-All directions are unchanged.
+All directions are unchanged. Every row with p < 0.05 on 21 seeds stays below 0.05 without seed
+7380, except constrained Full vs B0 RED in window (p = 0.0414 on 21 seeds, 0.0636 on 20).
 
 ## 6. Code review and the information-oracle fix
 
@@ -405,10 +419,7 @@ Other review fixes (no effect on the decision rules):
 
 ### 6.3 Not yet done
 
-- Public game rules are still defined in two places: the engine and the constants in
-  `control` / `policies`.
 - The dashboard keeps its own KPI fallback alongside `evaluation.metrics.kpis_at`.
-- Line length is not enforced by a linter (no formatter is installed).
 
 ### 6.4 Whole-repository audit (3 Nov 2026)
 
@@ -436,6 +447,40 @@ new rules would have changed one decision (an extra BLS) in 5 of the 40 runs, ab
 calls; no other rule ever fired, and where the policy had replaced part of an LLM answer the new
 policy gives the same answer. Those 5 runs were re-run with the final code; section 9 uses them.
 
+### 6.5 Second review (Nov 2026)
+
+- **Simulator fixes.** Hospital ranking now counts the patients on board (a unit with 2 patients
+  was sent first to a hospital with 1 bed). LLM and agent dispatch validation can no longer
+  exceed the 3-ambulance cap. A deteriorated patient no longer gets a fresh 30-minute
+  window in a Resource Allocation case. Two contention cases can no longer promise the same
+  backup ambulance. A contested incident with 2 RED patients now gets a second ALS.
+- **Metric fixes.** Nurse utilisation uses the engine's eligibility rule (an off-shift nurse
+  counts only through the `emergency` skill). An undefined ratio is None instead of 0. The sign
+  test averages repeats per seed first (all runs are r0, so no effect). A negotiation thread's
+  resolution is that of its last committing message.
+- **Re-run.** All 441 offline runs were re-run with the same command; 0 fallbacks, and
+  `paired_differences` still reproduces `paired.csv` exactly (936 of 936 rows). Outcome metrics
+  moved only in the three conditions that escalate to Resource Allocation (Full, full-no-float,
+  full-no-diversion). B1 and full-no-escalation changed only in negotiation counts (messages,
+  rejections, agent calls) and nurse utilisation; B0 and B0-cues only in nurse utilisation. In
+  normal, outcome rates are unchanged and response times moved by at most 0.11 min. Surge Full:
+  served 0.796 → 0.809, survival 0.571 → 0.580, unserved RED 3.81 → 3.33 per run, response
+  25.6 → 26.3 min. Constrained Full: survival 0.526 → 0.530, RED in window 0.347 → 0.352.
+- **Significance shifts.** Tests with p < 0.05 in the 126-test family: 32 → 35. Newly
+  significant: constrained Full vs B1 survival (+0.024, p = 0.0636 → +0.028, 15/2/4,
+  p = 0.0192) and RED in window (+0.041, p = 0.1185 → +0.046, 13/5/3, p = 0.0213); constrained
+  Full vs B0 RED in window (+0.076, p = 0.2632 → +0.081, 15/1/5, p = 0.0414); surge Full vs
+  B0-cues RED in window (+0.045, p = 0.0963 → +0.055, 15/3/3, p = 0.0075); ablation, constrained
+  Full vs full-no-escalation RED in window (+0.032, p = 0.1185 → +0.037, 12/7/2, p = 0.0129).
+  No longer significant: constrained Full vs B0-cues served rate (+0.026, p = 0.0490 → +0.030,
+  12/4/5, p = 0.1435). Bonferroni now also keeps constrained Full vs B0-cues RED in window
+  (p = 0.0001); the float-staff ablation (constrained survival, p = 0.0002 → 0.0005) no longer
+  passes it.
+- **LLM runs not re-run.** The 40 runs in `results_llm/` were not re-run (no API key), so their
+  decisions come from the agent code before these fixes. Only their metrics were recomputed from
+  their event logs (`scripts/recompute_metrics.py`); only nurse utilisation changed, in 4 runs.
+  `results_llm/llm_vs_offline.md` was regenerated and is unchanged, so section 9 stands.
+
 ## 7. v1 results superseded
 
 The first held-out evaluation (378 runs = 3 scenarios × 6 conditions × 21 seeds, data before
@@ -448,12 +493,12 @@ headline numbers, for the record:
 |---|---|---|---|---|
 | normal | Full vs B0 | RED in window (rate) | +0.111 · 13/8/0 · 0.0002 | +0.095 · 11/7/3 · 0.0574 |
 | normal | Full vs B0 | Survival score | +0.050 · 13/6/2 · 0.0074 | +0.042 · 11/5/5 · 0.2101 |
-| surge | Full vs B0 | Response (min) | -6.720 · 17/0/4 · 0.0072 | -6.540 · 15/0/6 · 0.0784 |
-| surge | Full vs B0 | Served rate | -0.056 · 4/6/11 · 0.1185 | -0.056 · 5/6/10 · 0.3018 |
-| constrained | Full vs B0 | Survival score | +0.035 · 17/0/4 · 0.0072 | +0.020 · 14/0/7 · 0.1892 |
-| constrained | Full vs B0 | Response (min) | -7.034 · 18/0/3 · 0.0015 | -8.694 · 18/0/3 · 0.0015 |
-| constrained | Full vs B0 | RED in window (rate) | +0.091 · 14/2/5 · 0.0636 | +0.076 · 13/1/7 · 0.2632 |
-| constrained | Full vs B1 | Survival score | +0.024 · 15/2/4 · 0.0192 | +0.024 · 14/2/5 · 0.0636 |
+| surge | Full vs B0 | Response (min) | -6.720 · 17/0/4 · 0.0072 | -5.816 · 15/0/6 · 0.0784 |
+| surge | Full vs B0 | Served rate | -0.056 · 4/6/11 · 0.1185 | -0.043 · 5/6/10 · 0.3018 |
+| constrained | Full vs B0 | Survival score | +0.035 · 17/0/4 · 0.0072 | +0.024 · 15/0/6 · 0.0784 |
+| constrained | Full vs B0 | Response (min) | -7.034 · 18/0/3 · 0.0015 | -8.879 · 18/0/3 · 0.0015 |
+| constrained | Full vs B0 | RED in window (rate) | +0.091 · 14/2/5 · 0.0636 | +0.081 · 15/1/5 · 0.0414 |
+| constrained | Full vs B1 | Survival score | +0.024 · 15/2/4 · 0.0192 | +0.028 · 15/2/4 · 0.0192 |
 
 In v1, Full's normal RED in window was 0.581 (v2: 0.565). The v1 claims "Full beats B0 on RED in
 window and survival score in normal (p = 0.0002, 0.0074) and on survival score in constrained

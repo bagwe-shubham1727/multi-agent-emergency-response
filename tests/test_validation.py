@@ -301,6 +301,20 @@ def test_each_dispatch_rule_replaces_its_section(
     assert getattr(result.output, key) == getattr(policy, key)
 
 
+def test_diversion_is_checked_against_the_orders_actually_kept() -> None:
+    # The agent's orders fail and the policy's (A1 to INC-02, its third ambulance) replace them;
+    # a diversion to INC-02 would then make four ambulances at an untriaged scene.
+    inp = _two_incident_input({}, {**ALS_GAP, "ambulances_assigned": 2})
+    policy = dispatch(inp, PARAMS)
+    assert [(o.unit_id, o.incident_id) for o in policy.orders] == [("A1", "INC-02")]
+    out = _output(orders=[_ORDER(unit_id="A1", incident_id="INC-99", rationale="x")],
+                  diversions=[_DIVERT(unit_id="A2", to_incident_id="INC-02", rationale="x")])
+    result = validate_dispatch(out, inp, policy, PARAMS)
+    assert [(n.key, n.rule) for n in result.notes] == [("orders", "unknown_incident"),
+                                                      ("diversions", "pre_triage_cap")]
+    assert result.output.diversions == policy.diversions == []
+
+
 def test_one_bls_for_the_non_red_patient_at_a_mixed_scene_is_valid() -> None:
     inp = _two_incident_input({"triaged": True, "red_waiting": 3, "est_patients_remaining": 4}, {})
     out = _output(orders=[UnitOrder(unit_id="B1", incident_id="INC-01", rationale="x")])

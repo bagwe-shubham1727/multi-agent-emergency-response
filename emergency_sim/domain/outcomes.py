@@ -75,20 +75,20 @@ class RunMetrics(FrozenModel):
     red_response_mean_min: float | None
     patients_total: int
     victims_served: int
-    served_rate: float
+    served_rate: float | None
     red_total: int
     red_in_window: int
     red_in_window_rate: float | None
     unserved_critical: int
     deteriorated: int
     black_victims: int
-    survival_weighted_score: float
+    survival_weighted_score: float | None
     door_to_doctor_mean_min: float | None
-    ambulance_utilisation: float
-    responder_utilisation: float
-    er_utilisation: float
-    doctor_utilisation: float
-    nurse_utilisation: float
+    ambulance_utilisation: float | None
+    responder_utilisation: float | None
+    er_utilisation: float | None
+    doctor_utilisation: float | None
+    nurse_utilisation: float | None
     hospital_full_on_arrival: int
     controller_omissions: int
     messages_total: int

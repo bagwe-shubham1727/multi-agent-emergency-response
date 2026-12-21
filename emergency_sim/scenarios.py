@@ -3,7 +3,8 @@
     scenario = scenario_for("surge", 7380)     # committed data/surge
     scenario = scenario_for("surge", 1001)     # regenerated in a temp dir
 
-The committed data (seed 7380) is read from ``data/<name>/``. Any other seed is
+The committed data (seed 7380, current generator version) is read from
+``data/<name>/``. Any other seed, or data from another generator version, is
 generated with ``datagen.generate_scenario`` into a temporary directory, loaded
 and discarded, so evaluation seeds never touch ``data/``.
 """
@@ -58,18 +59,20 @@ def load_scenario(directory: Path) -> Scenario:
     )
 
 
-def _committed_seed(directory: Path) -> int | None:
+def _is_committed(directory: Path, seed: int) -> bool:
+    """Whether ``directory`` holds data for ``seed`` from the current generator."""
     manifest_path = directory / _MANIFEST
     if not manifest_path.is_file():
-        return None
-    return int(_read_json(manifest_path)["seed"])
+        return False
+    manifest = _read_json(manifest_path)
+    return int(manifest["seed"]) == seed and manifest.get("generator_version") == datagen.GENERATOR_VERSION
 
 
 def scenario_for(name: str, seed: int, data_root: Path = DEFAULT_DATA_ROOT) -> Scenario:
     """Returns scenario ``name`` generated with ``seed``.
 
-    Uses the committed data if ``data_root/name/manifest.json`` has this seed;
-    otherwise runs ``datagen.generate_scenario(name, seed, tmp)`` in a
+    Uses the committed data if ``data_root/name/manifest.json`` has this seed
+    and the current ``datagen.GENERATOR_VERSION``; otherwise runs ``datagen.generate_scenario(name, seed, tmp)`` in a
     ``TemporaryDirectory``, loads the result and discards the files.
 
     Args:
@@ -86,7 +89,7 @@ def scenario_for(name: str, seed: int, data_root: Path = DEFAULT_DATA_ROOT) -> S
     if name not in datagen.SCENARIOS:
         raise KeyError(f"unknown scenario {name!r}; expected one of {sorted(datagen.SCENARIOS)}")
     committed = data_root / name
-    if _committed_seed(committed) == seed:
+    if _is_committed(committed, seed):
         return load_scenario(committed)
     with tempfile.TemporaryDirectory(prefix="ems-scenario-") as tmp:
         tmp_root = Path(tmp)

@@ -10,7 +10,8 @@ from typing import Final, Literal
 
 from emergency_sim.domain.agent_io import AdmissionResponse, HospitalInput, HospitalOutput
 from emergency_sim.domain.enums import CounterCondition
-from emergency_sim.policies.estimates import NURSE_SKILL, CapacityCheck, capacity_check
+from emergency_sim.domain.public_rules import NURSE_SKILL
+from emergency_sim.policies.estimates import CapacityCheck, capacity_check
 from emergency_sim.policies.params import PolicyParams
 
 type Reason = Literal["OK", "NO_BEDS", "RESERVE_HELD", "NO_DOCTOR", "NO_NURSE", "NOT_CAPABLE"]

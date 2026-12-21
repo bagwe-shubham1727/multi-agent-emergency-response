@@ -70,6 +70,10 @@ class RunSpec:
     repeat: int = 0
 
 
+class AllFallbackError(RuntimeError):
+    """Every agent call of an LLM run fell back to the rules, so it is not an LLM result."""
+
+
 @dataclass(frozen=True)
 class RunResult:
     """Metrics of one finished run.
@@ -99,14 +103,14 @@ def resolve_spec(spec: RunSpec) -> RunSpec:
         spec: A run spec.
 
     Returns:
-        The same spec, with ``model`` set to ``mas.backend.DEFAULT_LLM_MODEL``
+        The same spec, with ``model`` set to ``mas.backend.default_llm_model()``
         when it is an LLM spec without a model.
     """
     if spec.backend not in LLM_KINDS or spec.model is not None:
         return spec
-    from emergency_sim.mas.backend import DEFAULT_LLM_MODEL
+    from emergency_sim.mas.backend import default_llm_model
 
-    return dataclasses.replace(spec, model=DEFAULT_LLM_MODEL)
+    return dataclasses.replace(spec, model=default_llm_model())
 
 
 def backend_label(spec: RunSpec) -> str:
@@ -340,6 +344,10 @@ def run_simulation(
 
     Returns:
         The run result.
+
+    Raises:
+        AllFallbackError: If an LLM run's every agent call fell back (e.g. an
+            expired key); nothing is written for it.
     """
     if policy_params is None:
         from emergency_sim.policies.params import PolicyParams
@@ -366,6 +374,10 @@ def run_simulation(
     metrics = compute_metrics(outcomes, sink.records)
     end_t = max(scenario.horizon_min, sink.records[-1].t_min)
     sink.emit(RunEndRecord(t_min=end_t, outcomes=outcomes, metrics=metrics))
+    if spec.backend in LLM_KINDS and metrics.agent_calls and metrics.fallbacks == metrics.agent_calls:
+        raise AllFallbackError(
+            f"{run_id(spec, label)}: all {metrics.agent_calls} agent calls fell back to the rules; not saved"
+        )
     if log_path is not None:
         write_jsonl(sink.records, log_path)
     result = RunResult(spec=spec, metrics=metrics, log_path=log_path)
@@ -400,6 +412,8 @@ def run_grid(
         log_path = directory / EVENTS_FILE if spec.seed in keep_logs_for_seeds else None
         LOGGER.info("run %d/%d: %s", index, len(specs), run_id(spec, backend_label(spec)))
         result = run_simulation(spec, log_path=log_path, result_dir=directory)
+        if log_path is None:  # a log left by an earlier grid would replay beside the new metrics
+            (directory / EVENTS_FILE).unlink(missing_ok=True)
         results.append(result)
         if progress is not None:
             progress(index, len(specs), result)

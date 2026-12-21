@@ -22,8 +22,8 @@ from agents import (
     ModelSettings,
     RunConfig,
     RunContextWrapper,
-    RunResult,
     Runner,
+    RunResult,
     ToolCallItem,
     ToolCallOutputItem,
 )
@@ -40,8 +40,6 @@ LOGGER = logging.getLogger(__name__)
 
 LLM_MODEL_ENV: Final = "EMS_LLM_MODEL"
 FALLBACK_LLM_MODEL: Final = "gpt-4.1-mini"
-DEFAULT_LLM_MODEL: Final = os.environ.get(LLM_MODEL_ENV, FALLBACK_LLM_MODEL)
-"""LLM model name resolved at import time (``make_llm_backend`` re-reads the env)."""
 
 API_KEY_ENV: Final = "OPENAI_API_KEY"
 OFFLINE_LABEL: Final = "offline"

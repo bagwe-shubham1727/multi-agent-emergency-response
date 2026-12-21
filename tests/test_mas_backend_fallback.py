@@ -17,7 +17,7 @@ from emergency_sim.mas.policy_model import PolicyModel
 from emergency_sim.mas.specs import AgentSpec, agent_specs
 from emergency_sim.policies.hospital import hospital
 from emergency_sim.policies.params import PolicyParams
-from tests.test_mas_offline_runner import HOSPITALS, hospital_payload
+from tests.mas_fixtures import HOSPITALS, hospital_payload
 
 PARAMS = PolicyParams()
 AGENT = "hospital_H1"

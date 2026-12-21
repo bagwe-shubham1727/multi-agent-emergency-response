@@ -281,14 +281,13 @@ Conditions after the review (section 6 lists the phase-1 three):
 | `full` | Agents with COUNTER, escalation and diversion |
 | `full-no-float`, `full-no-diversion`, `full-no-escalation` | Full without one mechanism |
 
-Not yet done: public game rules are still defined in two places (engine and `control` /
-`policies` constants); the dashboard keeps its own KPI fallback alongside
-`evaluation.metrics.kpis_at`; line length is not enforced by a linter.
+Not yet done: the dashboard keeps its own KPI fallback alongside `evaluation.metrics.kpis_at`.
 
 ### 8.4 Results in one line
 
 On the 21 held-out seeds (441 runs), the caller-report information alone hurts (B0-cues serves
 fewer patients than B0 in surge and constrained). On the same information, coordination and
-negotiation help, more under pressure (Full vs B0-cues survival score +0.065 in constrained,
-p = 0.0026). Against plain B0, Full is faster (constrained response −8.703 min, p = 0.0015) but its
-outcome gains are not significant. See `docs/evaluation.md`, Part A.
+negotiation help, more under pressure (Full vs B0-cues survival score +0.071 in constrained,
+p = 0.0004; Full vs B1 +0.028, p = 0.0192). Against plain B0, Full is faster (constrained response
+−8.879 min, p = 0.0015) and treats more RED patients in time in constrained (+0.081, p = 0.0414),
+but its survival gains are not significant. See `docs/evaluation.md`, Part A.

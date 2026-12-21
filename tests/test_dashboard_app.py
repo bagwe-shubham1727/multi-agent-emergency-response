@@ -10,7 +10,7 @@ from dashboard import figures, replay
 from emergency_sim.domain.enums import Condition
 from emergency_sim.evaluation import runner
 from emergency_sim.evaluation.runner import RunSpec
-from tests.test_dashboard_replay import write_fixture_results
+from tests.dashboard_fixtures import write_fixture_results
 
 APP_PATH = str(Path(__file__).resolve().parents[1] / "dashboard" / "app.py")
 TIMEOUT_S = 60
@@ -147,7 +147,7 @@ def real_results(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("real-results")
     for condition in (Condition.FULL, Condition.B0, Condition.B0_CUES, Condition.B1):
         spec = RunSpec("normal", REAL_SEED, condition)
-        log_path = runner.run_dir(root, spec, runner.backend_label(spec)) / replay.LOG_FILE_NAME
+        log_path = runner.run_dir(root, spec, runner.backend_label(spec)) / runner.EVENTS_FILE
         runner.run_simulation(spec, log_path=log_path)
     return root
 
@@ -274,3 +274,40 @@ def test_red_tag_counts_past_deadline_among_those_waiting(
     _assert_ok(at)                              # a third overdue RED is no longer on scene
     bar = next(m.value for m in at.markdown if 'class="sitbar"' in m.value and "Ambulances free" in m.value)
     assert '<div class="num">2</div><div class="note">waiting on scene, <b>1 past deadline</b>' in bar
+
+
+# --- Pure helpers (importing the app no longer runs it) ------------------------------------------
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("79", 79), ("-5", 0), ("500", 180), ("abc", None), ("inf", None), ("1e999", None), ("nan", None),
+])
+def test_url_minute_clamps_and_ignores_bad_values(raw: str, expected: int | None,
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from dashboard import app
+    monkeypatch.setattr(app, "st", SimpleNamespace(query_params={"t": raw}))
+    assert app.url_minute(180) == expected
+
+
+@pytest.mark.parametrize(("diff", "pattern", "expected"), [
+    (0.08, "{:.0%}", "8 pp"), (-0.004, "{:.0%}", "0"), (-1.5, "{:.1f}", "1.5"), (0.04, "{:.1f}", "0"),
+])
+def test_format_delta(diff: float, pattern: str, expected: str) -> None:
+    from dashboard import text
+    assert text.PERCENT_PATTERN == "{:.0%}"
+    assert text.format_delta(diff, pattern) == expected
+
+
+def test_verdict_sentence_groups_measures_by_verdict() -> None:
+    from dashboard import text
+
+    def row(metric: str, verdict: str) -> replay.VerdictRow:
+        return replay.VerdictRow(metric, 21, 0.1, 0.6, 0.5, 15, 4, 0.01, verdict)
+
+    rows = [row("survival_weighted_score", "clearly better"), row("red_in_window_rate", "clearly better"),
+            row("response_time_mean_min", "no clear difference")]
+    assert text.verdict_sentence(rows, "b0-cues") == (
+        "Against B0 greedy + cues (same information, no agents), Full negotiation was clearly better on "
+        "survival score and RED treated in time; showed no clear difference on response time.")

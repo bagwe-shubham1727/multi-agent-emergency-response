@@ -23,7 +23,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dashboard = ["streamlit==1.66.1", "plotly==7.1.0", "pandas==3.1.0"]
-test = ["pytest==9.1.1"]
+test = ["pytest==9.1.1", "ruff==0.17.6", "mypy==2.4.1"]
 
 [tool.vercel]
 entrypoint = "server.main:app"
@@ -39,3 +39,23 @@ markers = [
 filterwarnings = [
     "ignore:'asyncio.get_event_loop_policy' is deprecated:DeprecationWarning:agents",
 ]
+
+# Lint: pyflakes, pycodestyle, isort, pyupgrade and bugbear. Lines are 120, not
+# Google's 80: the code base was written to 120 and rewrapping it all would
+# bury real changes. B905 (zip strict) and B008 are off: the zips pair columns
+# of one frame, and the call defaults are frozen pydantic models.
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+extend-exclude = ["dev_llm", "web", "loadtest"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["B905", "B008"]
+# The agent prompts are prose inside f-strings; wrapping them would change the prompt text.
+per-file-ignores = { "emergency_sim/mas/instructions.py" = ["E501"] }
+
+[tool.mypy]
+python_version = "3.14"
+files = ["server", "emergency_sim"]
+ignore_missing_imports = true

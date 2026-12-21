@@ -435,7 +435,7 @@ async function build() {
   // ---------- 7. results ----------
   const s7 = pres.addSlide({ masterName: "Content", sectionTitle: "Evaluation" });
   s7.addText("Same information: negotiation wins under pressure", { placeholder: "title" });
-  s7.addText("Full vs greedy with the same caller-report cues (B0-cues): clearly better; vs plain B0 the clear gain is speed", { placeholder: "subtitle" });
+  s7.addText("Full vs greedy with the same caller-report cues (B0-cues): clearly better; vs plain B0: faster, and more RED treated in time when constrained", { placeholder: "subtitle" });
   const conds = ["b0", "b0-cues", "b1", "full"];
   const labels = { b0: "B0", "b0-cues": "B0-cues", b1: "B1", full: "Full" };
   s7.addChart(pres.charts.BAR, conds.map(c => ({ name: labels[c], labels: ["Normal", "Surge", "Constrained"], values: SCN.map(s => mean(s, c, "survival_weighted_score")) })), {
@@ -451,7 +451,7 @@ async function build() {
   const cr = pair("constrained", "full", "b0-cues", "red_in_window_rate");
   const rt = pair("constrained", "full", "b0", "response_time_mean_min");
   // shortcut: ablation pairs are not in paired.csv; copied from docs/evaluation.md §4.4, update by hand if rerun
-  const fl = { d: 0.027, w: 13, t: 8, l: 0, p: 0.0002 };
+  const fl = { d: 0.027, w: 12, t: 9, l: 0, p: 0.0005 };
   const calls = [
     [f3(cs.d), "survival score, constrained, Full vs B0-cues", `${wtl(cs)} seeds better/tied/worse, ${fp(cs.p)}`],
     [`+${(cr.d * 100).toFixed(1)} pp`, "RED patients treated in time, same comparison", `${wtl(cr)}, ${fp(cr.p)}`],
@@ -478,9 +478,9 @@ async function build() {
   const fs0 = pair("surge", "full", "b0", "survival_weighted_score");
   const fu0 = pair("surge", "full", "b0", "unserved_critical");
   const lims = [
-    [I.alert, "Not better than plain B0 on outcomes", `Full is faster, but surge survival is ${f3(fs0.d)} (${fp(fs0.p)}) and ${fu0.d.toFixed(2)} more RED patients per run are never treated (not significant)`],
+    [I.alert, "Not better than plain B0 on survival", `Full is faster, but surge survival is ${f3(fs0.d)} (${fp(fs0.p)}) and ${fu0.d.toFixed(2)} more RED patients per run are never treated (not significant)`],
     [I.alert, "Information alone hurts", `Urgency-first order lets older YELLOW scenes wait and deteriorate: surge B0-cues vs B0 survival ${f3(bs.d)} (${wtl(bs)}, ${fp(bs.p)})`],
-    [I.flask, "Many tests, few survive correction", "Of 126 paired tests, only conflict counts, door-to-doctor and response time stay significant after Bonferroni"],
+    [I.flask, "Many tests, few survive correction", "Of 126 paired tests, only conflict counts, door-to-doctor, response time and one RED-in-window test stay significant after Bonferroni"],
     [I.repeat, "First evaluation was confounded and replaced", "Caller wording revealed hidden RED; fixed with seeded wording noise and the B0-cues baseline, then all runs were redone"],
   ];
   lims.forEach(([ic, h, cap], k) => {
@@ -584,7 +584,7 @@ async function build() {
   s12.addText("Takeaways", { placeholder: "title" });
   const take = [
     [I.msg, "Negotiation is measurable", `On the same information, Full beats greedy dispatch when constrained: survival ${f3(cs.d)} (${fp(cs.p)}); vs plain B0 it is ${(-rt.d).toFixed(1)} min faster`],
-    [I.check, "Float-staff counters do the work", "The one mechanism whose ablation clearly hurts; diversion and escalation show no significant effect"],
+    [I.check, "Float-staff counters do the work", "The one mechanism whose ablation clearly hurts survival; escalation helps only RED in window, diversion shows no significant effect"],
     [I.bot, "LLM agents are viable but noisy", "They match the rule-based agents in surge and fall behind when resources are tight"],
   ];
   take.forEach(([ic, h, cap], k) => {

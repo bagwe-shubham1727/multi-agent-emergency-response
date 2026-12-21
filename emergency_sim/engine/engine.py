@@ -52,7 +52,6 @@ from emergency_sim.engine import care, observe, rules
 from emergency_sim.engine.events import Event, EventKind, EventQueue
 from emergency_sim.engine.observe import check_world
 from emergency_sim.engine.state import (
-    CARDIAC_ARREST,
     ON_SCENE_VICTIM_STATUSES,
     EngineError,
     IncidentState,
@@ -497,7 +496,8 @@ class Engine:
         for victim in on_scene:
             if victim.als_on_scene is None:
                 victim.als_on_scene = self._now
-        arrests = [v for v in on_scene if v.spec.condition == CARDIAC_ARREST and v.care_start is None]
+        arrest = public_rules.CARDIAC_ARREST_CONDITION
+        arrests = [v for v in on_scene if v.spec.condition == arrest and v.care_start is None]
         for victim in arrests:
             victim.care_start, victim.care_mode = self._now, "field"
         if arrests:

@@ -13,8 +13,8 @@ Option-id conventions (shared with ``policies.allocation``):
 * NO_ACCEPTING_HOSPITAL: ``"HOSPITAL:<hospital_id>"``.
 """
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Final
 
 from emergency_sim.control import ProtocolError
@@ -46,11 +46,10 @@ from emergency_sim.domain.enums import (
     UnitStatus,
     VictimStatus,
 )
+from emergency_sim.domain.public_rules import NURSE_SKILL, doctor_skill
 from emergency_sim.domain.views import HospitalView, PublicView, UnitView, VictimView
 from emergency_sim.policies.allocation import DECLINE_OPTION_ID, grant_option_id
 from emergency_sim.policies.estimates import (
-    NURSE_SKILL,
-    doctor_skill_for,
     eligible_slots,
     eta_min,
     nominal_deadline,
@@ -160,17 +159,22 @@ def _option(
 # --- Patient and hospital estimates ---------------------------------------------
 
 
-def load_urgency(view: PublicView, victims: Sequence[VictimView], params: PolicyParams) -> LoadUrgency:
+def load_urgency(
+    view: PublicView, victims: Sequence[VictimView], params: PolicyParams,
+    deterioration_age: Mapping[str, float] | None = None,
+) -> LoadUrgency:
     """Summarises the urgency of a set of victims.
 
     The remaining window of a victim is its nominal window minus the minutes
-    since the report (a deteriorated victim gets the full deteriorated window,
-    since the deterioration time is not public).
+    since the report; for a deteriorated victim, its deteriorated window minus
+    the minutes since the deterioration was seen (as in assessment).
 
     Args:
         view: Current public view.
         victims: The victims (non-empty).
         params: Policy parameters.
+        deterioration_age: Minutes since each deteriorated victim was first
+            seen deteriorated (``AgentContext.deterioration_age``).
 
     Returns:
         Weight of the most severe victim and the earliest remaining window.
@@ -181,7 +185,10 @@ def load_urgency(view: PublicView, victims: Sequence[VictimView], params: Policy
         window = nominal_deadline(
             victim.triage, victim.condition, params, deteriorated=victim.deteriorated
         )
-        elapsed = 0.0 if victim.deteriorated else view.t_min - reported.get(victim.incident_id, view.t_min)
+        if victim.deteriorated:
+            elapsed = (deterioration_age or {}).get(victim.victim_id, 0.0)
+        else:
+            elapsed = view.t_min - reported.get(victim.incident_id, view.t_min)
         deadlines.append(window - elapsed)
     worst = min((v.triage for v in victims), key=lambda t: TRIAGE_RANK[t])
     return LoadUrgency(triage_weight(worst, params), min(deadlines))
@@ -200,7 +207,7 @@ def expected_wait(hospital: HospitalView, victims: Sequence[VictimView], params:
         ``queue_wait_per_patient_min * (queue_length + 1)``.
     """
     staff = [staff_member(s) for s in hospital.staff]
-    skills = {doctor_skill_for(v.required_capability) for v in victims}
+    skills = {doctor_skill(v.required_capability) for v in victims}
     staff_free = all(eligible_slots(staff, StaffRole.DOCTOR, k) > 0 for k in skills) and (
         eligible_slots(staff, StaffRole.NURSE, NURSE_SKILL) >= len(victims)
     )
@@ -310,7 +317,7 @@ def _nearest_capable(view: PublicView, x: float, y: float, victim: VictimView) -
 
 def no_accepting_case(
     case_id: str, view: PublicView, unit: UnitView, victims: Sequence[VictimView],
-    incident_id: str, params: PolicyParams,
+    incident_id: str, params: PolicyParams, deterioration_age: Mapping[str, float] | None = None,
 ) -> CasePlan:
     """Builds a NO_ACCEPTING_HOSPITAL case: one option per capable hospital.
 
@@ -324,11 +331,12 @@ def no_accepting_case(
         victims: Its patients.
         incident_id: Incident the patients come from.
         params: Policy parameters.
+        deterioration_age: See ``load_urgency``.
 
     Returns:
         The case plan (no options if no hospital is capable).
     """
-    urgency = load_urgency(view, victims, params)
+    urgency = load_urgency(view, victims, params, deterioration_age)
     plans = []
     for h in capable_hospitals(view, victims):
         eta, wait = hospital_eta(unit, h), expected_wait(h, victims, params)
@@ -361,6 +369,7 @@ class CounterContext:
         hospital_id: Hospital that countered.
         condition: The counter condition.
         skill: Needed staff skill (FLOAT_* only).
+        deterioration_age: See ``load_urgency``.
     """
 
     case_id: str
@@ -370,6 +379,7 @@ class CounterContext:
     hospital_id: str
     condition: CounterCondition
     skill: str | None
+    deterioration_age: Mapping[str, float] = field(default_factory=dict)
 
 
 def counter_case(view: PublicView, ctx: CounterContext, params: PolicyParams) -> CasePlan:
@@ -414,7 +424,7 @@ def _float_staff_case(view: PublicView, ctx: CounterContext, params: PolicyParam
     role = StaffRole.DOCTOR if ctx.condition is CounterCondition.FLOAT_DOCTOR else StaffRole.NURSE
     skill = ctx.skill or NURSE_SKILL
     hospital = find_hospital(view, ctx.hospital_id)
-    urgency = load_urgency(view, ctx.victims, params)
+    urgency = load_urgency(view, ctx.victims, params, ctx.deterioration_age)
     eta_here = hospital_eta(ctx.unit, hospital)
     slack_here = urgency.deadline_in_min - eta_here
     plans = [
@@ -465,7 +475,7 @@ def _reserve_release_case(view: PublicView, ctx: CounterContext, params: PolicyP
         The case plan.
     """
     hospital = find_hospital(view, ctx.hospital_id)
-    urgency = load_urgency(view, ctx.victims, params)
+    urgency = load_urgency(view, ctx.victims, params, ctx.deterioration_age)
     eta_here = hospital_eta(ctx.unit, hospital)
     slack_here = urgency.deadline_in_min - eta_here
     eta_alt, wait_alt = best_alternative(view, ctx.unit, ctx.victims, ctx.hospital_id, params)
@@ -610,6 +620,35 @@ def contention_case(
         options=[p.option for p in plans],
     )
     return CasePlan(case, plans)
+
+
+def contention_cases(
+    new_case_id: Callable[[], str], view: PublicView, flags: Iterable[ContentionFlag],
+    needs: Mapping[str, IncidentNeed], params: PolicyParams,
+) -> list[CasePlan]:
+    """Builds one UNIT_CONTENTION case per flag, in unit-id order.
+
+    A backup ALS offered by one case is excluded from the later ones, so two
+    cases never promise the same free unit.
+
+    Args:
+        new_case_id: Returns the next case id.
+        view: Current public view (after the dispatch orders were applied).
+        flags: The contention flags.
+        needs: Needs by incident id.
+        params: Policy parameters.
+
+    Returns:
+        The case plans.
+    """
+    flags = sorted(flags, key=lambda c: c.unit_id)
+    excluded = {c.unit_id for c in flags}
+    plans = []
+    for flag in flags:
+        plan = contention_case(new_case_id(), view, flag, needs, excluded, params)
+        excluded |= {a.unit_id for p in plan.plans for a in p.actions if isinstance(a, DispatchUnit)}
+        plans.append(plan)
+    return plans
 
 
 def _contention_option(

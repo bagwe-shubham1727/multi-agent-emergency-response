@@ -114,3 +114,26 @@ def test_openai_errors_never_echo_the_key(client: Any, monkeypatch: pytest.Monke
     monkeypatch.setattr(playground.SdkBackend, "decide", failing)
     res = decide(c)
     assert res.status_code == 401 and KEY not in res.text and "rejected" in res.json()["detail"]
+
+
+def test_blob_failure_is_a_502_not_a_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(*_: Any, **__: Any) -> Any:
+        raise httpx.ConnectError("blob unreachable")
+
+    monkeypatch.setattr(playground.httpx, "get", down)
+    app.dependency_overrides[get_store] = Store
+    app.dependency_overrides[get_limiter] = Limiter
+    try:
+        res = TestClient(app).get(f"/api/playground/runs/{RUN_ID}/calls")
+    finally:
+        app.dependency_overrides.clear()
+    assert res.status_code == 502 and "event log" in res.json()["detail"]
+    assert playground.agent_calls.cache_info().maxsize >= 40  # every recorded LLM run fits in the cache
+
+
+def test_recorded_agent_missing_from_current_specs_is_404(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    c, _ = client
+    renamed = {DISPATCH_SEQ: {**CALLS[DISPATCH_SEQ], "agent": "retired_agent"}}
+    monkeypatch.setattr(playground, "agent_calls", lambda url: renamed)
+    res = decide(c)
+    assert res.status_code == 404 and "retired_agent" in res.json()["detail"]

@@ -70,7 +70,7 @@ func parseFlags(args []string, stderr io.Writer) (config, bool, error) {
 	return cfg, jsonOut, nil
 }
 
-func printText(w io.Writer, rep report) {
+func printText(w io.Writer, rep report) error {
 	note := ""
 	if rep.Interrupted {
 		note = "  (interrupted: partial report)"
@@ -90,7 +90,7 @@ func printText(w io.Writer, rep report) {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%.1f\t%.1f\t%.1f\t%.1f\t%.1f\t%.1f\t%s\t\n", s.Endpoint, s.Requests, s.OK,
 			s.RateLimited, s.Failed, s.RPS, s.MeanMs, s.P50Ms, s.P95Ms, s.P99Ms, s.MaxMs, strings.Join(codes, " "))
 	}
-	tw.Flush()
+	return tw.Flush()
 }
 
 func main() {
@@ -118,9 +118,13 @@ func main() {
 	if jsonOut {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		enc.Encode(rep)
+		err = enc.Encode(rep)
 	} else {
-		printText(os.Stdout, rep)
+		err = printText(os.Stdout, rep)
+	}
+	if err != nil { // e.g. stdout is a closed pipe: the report was lost, so do not exit 0
+		fmt.Fprintln(os.Stderr, "loadtest: writing the report:", err)
+		os.Exit(1)
 	}
 	if rep.Overall.Requests == 0 {
 		os.Exit(1)

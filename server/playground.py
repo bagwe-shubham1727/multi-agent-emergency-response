@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
-from typing import Any, Final
+from typing import Any, Literal, get_args
 
 import httpx
 import openai
@@ -20,7 +20,9 @@ from emergency_sim.mas.specs import agent_specs, specs_by_name
 from emergency_sim.policies.params import PolicyParams
 from emergency_sim.scenarios import scenario_for
 
-MODELS: Final = ("gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano")
+# The one model allowlist: the API validates against it and serves it to the web client.
+Model = Literal["gpt-4.1-mini", "gpt-4.1", "gpt-4.1-nano"]
+MODELS: tuple[str, ...] = get_args(Model)
 
 
 class PlaygroundError(Exception):
@@ -31,11 +33,15 @@ class PlaygroundError(Exception):
         self.status = status
 
 
-@lru_cache(maxsize=16)
+# Above the 40 recorded LLM runs, so cycling through every run cannot defeat the cache (each miss is ~3.5 MB from Blob).
+@lru_cache(maxsize=64)
 def agent_calls(events_url: str) -> dict[int, dict[str, Any]]:
     """Recorded agent calls of one run by seq; the URL comes from the run store, never the client."""
-    res = httpx.get(events_url, timeout=15)
-    res.raise_for_status()
+    try:
+        res = httpx.get(events_url, timeout=15)
+        res.raise_for_status()
+    except httpx.HTTPError:
+        raise PlaygroundError(502, "could not read this run's event log") from None
     calls = {}
     for line in res.text.splitlines():
         if '"agent_call"' in line:  # skip json.loads on the other ~90% of lines
@@ -61,7 +67,9 @@ def decide(run: dict[str, Any], seq: int, api_key: str, model: str) -> dict[str,
     params = PolicyParams()
     hospitals = scenario_for(run["scenario"], run["seed"]).hospitals
     specs = agent_specs(hospitals, params, dispatch_hints=run["backend"].startswith("llm-assist"))
-    spec = specs_by_name(specs)[call["agent"]]
+    spec = specs_by_name(specs).get(call["agent"])
+    if spec is None:
+        raise PlaygroundError(404, f"agent {call['agent']!r} no longer exists in this version")
     client = openai.AsyncOpenAI(api_key=api_key, max_retries=0)
     agent = build_agent(spec, OpenAIResponsesModel(model=model, openai_client=client),
                         ModelSettings(timeout=LLM_REQUEST_TIMEOUT_S))

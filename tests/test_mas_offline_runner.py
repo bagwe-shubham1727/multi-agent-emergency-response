@@ -13,7 +13,6 @@ from emergency_sim.domain.agent_io import (
     AllocationInput,
     AssessmentInput,
     DispatchInput,
-    HospitalInput,
 )
 from emergency_sim.domain.base import AgentIOModel
 from emergency_sim.domain.enums import AgentRole, CaseKind, VictimStatus
@@ -27,29 +26,25 @@ from emergency_sim.mas.specs import AgentSpec, agent_specs, specs_by_name
 from emergency_sim.policies import estimates
 from emergency_sim.policies.allocation import DECLINE_OPTION_ID, grant_option_id
 from emergency_sim.policies.params import PolicyParams
-from tests import factories
-from tests.test_policies import (
+from tests.mas_fixtures import (
+    HOSPITALS,
+    hospital_payload,
+)
+from tests.policy_builders import (
     make_allocation_input,
     make_ambulance,
     make_assessment_input,
     make_board,
     make_case,
     make_dispatch_input,
-    make_hospital_input,
     make_loaded,
     make_need,
     make_option,
     make_report,
-    make_request,
     make_victim,
 )
 
 PARAMS = PolicyParams()
-HOSPITALS = (
-    factories.hospital("H1", 6.0, 13.5, ("trauma", "burns", "neuro", "cardiac", "general"), er_capacity=14, reserve=2),
-    factories.hospital("H2", 14.5, 12.0, ("cardiac", "neuro", "trauma", "general"), er_capacity=10),
-    factories.hospital("H3", 12.0, 4.0, ("pediatric", "general"), er_capacity=8),
-)
 AGENT_NAMES = ("incident_assessment", "dispatch", "hospital_H1", "hospital_H2", "hospital_H3", "resource_allocation")
 
 
@@ -80,16 +75,10 @@ def dispatch_payload(*, loaded: bool = True) -> DispatchInput:
     return make_dispatch_input(needs, units, board, units_loaded, diversion=True, escalation=True)
 
 
-def hospital_payload(hospital_id: str) -> HospitalInput:
-    red = make_request("P-0002", [make_victim("V1", "RED", status=VictimStatus.LOADED)])
-    yellow = make_request("P-0001", [make_victim("V2", "YELLOW", status=VictimStatus.LOADED)])
-    return make_hospital_input([red, yellow], free=1, reserve=1, caps=("general",)).model_copy(
-        update={"hospital_id": hospital_id}
-    )
-
-
 def allocation_payload() -> AllocationInput:
-    contention = make_case("CASE-0002", CaseKind.UNIT_CONTENTION, [make_option("OPT-1", 2.1), make_option("OPT-2", 2.6)])
+    contention = make_case(
+        "CASE-0002", CaseKind.UNIT_CONTENTION, [make_option("OPT-1", 2.1), make_option("OPT-2", 2.6)]
+    )
     float_case = make_case("CASE-0001", CaseKind.FLOAT_STAFF,
                            [make_option(grant_option_id("DR-F1"), 2.4), make_option(DECLINE_OPTION_ID, 0.3)])
     return make_allocation_input(contention, float_case)
@@ -117,7 +106,9 @@ def _spec(name: str) -> AgentSpec:
 def test_roster_has_six_agents_with_distinct_instructions() -> None:
     specs = agent_specs(HOSPITALS, PARAMS)
     assert tuple(s.name for s in specs) == AGENT_NAMES
-    assert [s.role for s in specs] == [AgentRole.ASSESSMENT, AgentRole.DISPATCH] + [AgentRole.HOSPITAL] * 3 + [AgentRole.ALLOCATION]
+    assert [s.role for s in specs] == [AgentRole.ASSESSMENT, AgentRole.DISPATCH] + [AgentRole.HOSPITAL] * 3 + [
+        AgentRole.ALLOCATION
+    ]
     assert len({s.instructions for s in specs}) == 6
     for spec in specs:
         lines = spec.instructions.splitlines()
@@ -233,11 +224,9 @@ def test_tools_compute_the_shared_estimates() -> None:
 
 
 def test_dispatch_worksheet_and_hints_match_the_shared_rules() -> None:
-    from emergency_sim.domain.enums import UnitClass
+    from emergency_sim.domain.enums import ResponderCapability, UnitClass
     from emergency_sim.policies.dispatch import dispatch, priority_order
-
-    from emergency_sim.domain.enums import ResponderCapability
-    from tests.test_policies import make_team
+    from tests.policy_builders import make_team
 
     # Two RED scenes share one nearest free ALS (a contention); a third needs a police team.
     needs = [make_need("INC-01", 5.0, 5.0, 95, suspected_red=True, als_needed=1),
@@ -267,12 +256,14 @@ def test_dispatch_worksheet_and_hints_match_the_shared_rules() -> None:
 
 
 def test_llm_assist_backend_only_adds_the_hints_tool() -> None:
-    from emergency_sim.evaluation import runner
     from emergency_sim.domain.enums import Condition
+    from emergency_sim.evaluation import runner
 
     plain, assisted = (agent_specs(HOSPITALS, PARAMS, dispatch_hints=h)[1] for h in (False, True))
     assert [t.name for t in assisted.tools] == [t.name for t in plain.tools] + [mas_tools.DISPATCH_HINTS]
     assert "dispatch_hints()" in assisted.instructions and "dispatch_hints()" not in plain.instructions
     spec = runner.RunSpec("surge", 1, Condition.FULL, "llm-assist", "gpt-4.1-mini", 0)
     assert runner.backend_label(spec) == "llm-assist-gpt-4.1-mini"
-    assert runner.backend_label(runner.RunSpec("surge", 1, Condition.FULL, "llm", "gpt-4.1-mini", 0)) == "llm-gpt-4.1-mini"
+    assert (
+        runner.backend_label(runner.RunSpec("surge", 1, Condition.FULL, "llm", "gpt-4.1-mini", 0)) == "llm-gpt-4.1-mini"
+    )

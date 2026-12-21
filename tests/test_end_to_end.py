@@ -28,10 +28,6 @@ from pathlib import Path
 
 import pytest
 
-from emergency_sim.engine import port as engine_port
-from emergency_sim.engine.engine import Engine
-from emergency_sim.engine.port import EnginePortAdapter
-
 from emergency_sim import cli
 from emergency_sim.domain.actions import Action
 from emergency_sim.domain.enums import (
@@ -53,6 +49,9 @@ from emergency_sim.domain.log_records import (
 from emergency_sim.domain.messages import CommitAction, Message
 from emergency_sim.domain.ports import Controller, DecisionBackend, EnginePort, EventSink
 from emergency_sim.domain.views import DecisionPoint
+from emergency_sim.engine import port as engine_port
+from emergency_sim.engine.engine import Engine
+from emergency_sim.engine.port import EnginePortAdapter
 from emergency_sim.evaluation import report, runner
 from emergency_sim.eventlog import read_log
 from emergency_sim.policies.params import PolicyParams

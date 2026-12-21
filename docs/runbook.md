@@ -9,7 +9,7 @@ marketplace stores, all free tier, region `iad1`, connected to the project's env
 | Neon Postgres `emergency-mas-db` | `runs` table: 481 recorded runs plus cached live runs | `DATABASE_URL` (pooled) | `vercel integration add neon` |
 | Vercel Blob `emergency-mas-events` (public) | 61 recorded `events.jsonl` logs under `events/` | `BLOB_READ_WRITE_TOKEN` (seeding only) | `vercel blob create-store` |
 | Upstash Redis `emergency-mas-ratelimit` | fixed-window rate-limit counters, keys `rl:*`, 60 s TTL | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | `vercel integration add upstash/upstash-kv` |
-| Sentry (optional) | API errors, scrubbed of OpenAI keys | `SENTRY_DSN` | not set up yet |
+| Sentry | API errors, scrubbed of OpenAI keys | `SENTRY_DSN` | **owner must set it** (see Monitoring) |
 
 On Vercel the API refuses to start without `DATABASE_URL` and the two `KV_REST_API_*` variables
 (`server/store.py`), so a missing store shows up as a failed deploy or 500s on every `/api/*` route,
@@ -21,9 +21,17 @@ never as an unlimited public endpoint.
 |---|---|---|
 | New offline runs (`POST /api/runs`, MCP `run_simulation`) | 10 per minute per IP | `RUNS_PER_MINUTE`, `server/store.py` |
 | Playground calls (`POST /api/playground/decide`) | 10 per minute per IP | same limiter, key `play:` |
-| Reads (`GET /api/runs*`, `GET /api/playground/runs/*`, `/api/mcp`) | 120 per minute per IP | `READS_PER_MINUTE`, `server/main.py` |
+| Reads (every `/api/runs*`, `/api/playground/*` and `/api/mcp` request, any method) | 120 per minute per IP | `READS_PER_MINUTE`, `server/main.py` |
 
-A repeat of a run that is already stored is served from Postgres and does not count as a new run.
+A repeat of a run that is already stored is served from Postgres and counts only as a read, not as a new run.
+
+When a dependency fails the API degrades instead of returning 500s:
+
+| Down | Reads | New runs | Playground |
+|---|---|---|---|
+| Upstash | served without the read limit (fail open, warning logged) | 503, `Retry-After: 30` | 503, `Retry-After: 30` |
+| Neon | 503, `Retry-After: 30` | still computed (a failed cache lookup is a miss), just not cached | 503 |
+| Blob | n/a | n/a | 502 "could not read this run's event log" |
 
 ## Deploy and roll back
 
@@ -39,7 +47,7 @@ Check a deployment before promoting it (previews need the authenticated CLI):
 
 ```bash
 P=<preview-url>
-npx vercel curl /api/health --deployment $P
+npx vercel curl '/api/health?deep=1' --deployment $P   # 200 only if Neon and Upstash answer
 npx vercel curl /api/runs/normal-b0-offline-s1004-r0 --deployment $P
 E2E_BASE_URL=$P VERCEL_AUTOMATION_BYPASS_SECRET=<secret> npm --prefix web run e2e
 ```
@@ -62,12 +70,34 @@ PYTHONPATH=. .venv/bin/python scripts/seed_store.py             # about 6 minute
 |---|---|---|
 | Every `/api/*` route returns 500 right after a deploy | a store env var is missing, so the import-time check failed | `npx vercel env ls`; reconnect the store in the dashboard, redeploy |
 | First request after a quiet spell takes ~1 s | Neon compute resumed from suspend; Vercel cold start | expected on the free tier; the store reconnects once by itself |
-| `GET /api/runs` 500, logs show `OperationalError` twice | Neon down or credentials rotated | check Neon status; `npx vercel env pull` and compare `DATABASE_URL` |
+| `GET /api/runs` 503, logs say `run store unavailable: OperationalError` | Neon down or credentials rotated | check Neon status; `/api/health?deep=1`; `npx vercel env pull` and compare `DATABASE_URL` |
 | Many 429s for one visitor | rate limit working; or many visitors behind one NAT | raise `RUNS_PER_MINUTE` / `READS_PER_MINUTE` only if real users hit it |
-| New runs and reads return 500 with `httpx` errors | Upstash unreachable; the limiter fails closed | check Upstash status; nothing to fix in code |
+| New runs and playground calls return 503, logs say `rate limiter unavailable` | Upstash unreachable; reads keep working without the limit | check Upstash status; `/api/health?deep=1` shows `limiter: error` |
 | Replay says it could not load the event log | Blob URL missing or store deleted | `GET /api/runs/<id>` to see `events_url`; reseed |
 | Playground always "OpenAI rejected this API key" | the visitor's key is invalid; or OpenAI auth outage | try a known-good key; check status.openai.com |
 | Function usage climbing | traffic or abuse | Vercel Firewall: add a rate-limit rule on `/api/*`; lower the limits |
+
+## Monitoring and SLOs
+
+- **Request log:** every API request writes one JSON line to the function log,
+  `{"route": "/api/runs/{run_id}", "method": "GET", "status": 200, "duration_ms": 41.3}`.
+  Read it with `npx vercel logs <deployment-url>` or in the dashboard's Logs tab, filtered on `"status": 5`.
+- **Readiness:** `GET /api/health?deep=1` runs `select 1` on Neon and `PING` on Upstash, 2 s timeout each,
+  and returns 503 with `{"checks": {...}}` naming the one that failed. Plain `/api/health` checks nothing
+  (liveness). Point an uptime monitor at the deep check.
+- **Errors:** set `SENTRY_DSN` in the Vercel project (Production and Preview) and redeploy; the code turns
+  Sentry on only when it is set (`server/observability.py`). Then add a Sentry alert rule: any new issue, and
+  more than 10 events in 5 minutes. **This is not done yet and must be done by the project owner.**
+
+Two service-level objectives, measured from the request log over a rolling 28 days:
+
+| SLO | Target | Measured as | Baseline |
+|---|---|---|---|
+| Read availability | 99.5% | share of `GET /api/runs*` responses that are not 5xx | 0 failed of 6,883 in the local load test (`loadtest/README.md`) |
+| Read latency | p95 under 300 ms | p95 of `duration_ms` for `GET /api/runs*` with status 200 | local p95 59-73 ms against Neon; the margin covers Vercel cold starts |
+
+A 99.5% budget is about 3.5 hours of failed reads in 28 days. If a week burns more than half of it,
+stop feature work on the API and fix the cause first.
 
 ## Rotate credentials
 

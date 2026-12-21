@@ -248,3 +248,48 @@ def test_grid_report_keeps_earlier_runs(fake_run: FakeRunSimulation, tmp_path: P
     assert cli.main([*base, "--conditions", "b1"]) == cli.EXIT_OK
     summary = (tmp_path / report.SUMMARY_CSV).read_text()
     assert all(f",{c}," in summary for c in ("b0", "b1", "full"))
+
+
+def test_run_grid_deletes_a_stale_log_when_no_log_is_kept(fake_run: FakeRunSimulation, tmp_path: Path) -> None:
+    spec = RunSpec("surge", 1, Condition.B0)
+    stale = runner.run_dir(tmp_path, spec, "offline") / runner.EVENTS_FILE
+    stale.parent.mkdir(parents=True)
+    stale.write_text("old log\n")
+    runner.run_grid([spec], tmp_path, keep_logs_for_seeds=frozenset())
+    assert not stale.exists() and report.load_results(tmp_path)[0].log_path is None
+
+
+def test_grid_resume_skips_finished_runs_and_keeps_the_guard(fake_run: FakeRunSimulation, tmp_path: Path) -> None:
+    argv = ["grid", "--scenarios", "normal", "--conditions", "b0", "full", "--seeds", "1-2",
+            "--backend", "llm", "--model", "m", "--keep-logs-for", "--out", str(tmp_path)]
+    assert cli.main(argv) == cli.EXIT_OK and len(fake_run.calls) == 4
+    interrupted = runner.run_dir(tmp_path, RunSpec("normal", 2, Condition.FULL, "llm", "m"), "llm-m")
+    (interrupted / runner.METRICS_FILE).unlink()
+    assert cli.main(argv) == cli.EXIT_ERROR and len(fake_run.calls) == 4  # finished LLM runs still guarded
+    assert cli.main([*argv, "--resume"]) == cli.EXIT_OK
+    assert [call[0] for call in fake_run.calls[4:]] == [RunSpec("normal", 2, Condition.FULL, "llm", "m")]
+
+
+def _fake_metrics(monkeypatch: pytest.MonkeyPatch, *, calls: int, fallbacks: int) -> None:
+    monkeypatch.setattr(runner, "scenario_for", lambda name, seed: f.tiny_scenario())
+    monkeypatch.setattr(runner, "compute_metrics",
+                        lambda outcomes, records: f.zero_metrics(agent_calls=calls, fallbacks=fallbacks))
+
+
+def test_llm_run_where_every_call_fell_back_is_not_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _fake_metrics(monkeypatch, calls=3, fallbacks=3)
+    spec = RunSpec("normal", 1, Condition.B0, "llm", "m")
+    with pytest.raises(runner.AllFallbackError, match="all 3 agent calls fell back"):
+        runner.run_simulation(spec, log_path=tmp_path / runner.EVENTS_FILE)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_llm_run_with_some_answers_is_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _fake_metrics(monkeypatch, calls=3, fallbacks=2)
+    runner.run_simulation(RunSpec("normal", 1, Condition.B0, "llm", "m"), result_dir=tmp_path)
+    assert (tmp_path / runner.METRICS_FILE).is_file()
+
+
+def test_resolve_spec_reads_the_model_env_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EMS_LLM_MODEL", "later-model")
+    assert runner.resolve_spec(RunSpec("normal", 1, Condition.FULL, "llm")).model == "later-model"

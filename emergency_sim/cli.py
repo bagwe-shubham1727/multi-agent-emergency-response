@@ -118,9 +118,13 @@ def build_parser() -> argparse.ArgumentParser:
     grid.add_argument("--seeds", nargs="+", type=parse_seed_token, default=None, help="e.g. 7380 1001-1020")
     _add_backend_args(grid)
     grid.add_argument("--repeats", type=int, default=1)
-    grid.add_argument("--keep-logs-for", nargs="*", type=parse_seed_token, default=None, help="seeds whose events.jsonl is kept")
+    grid.add_argument(
+        "--keep-logs-for", nargs="*", type=parse_seed_token, default=None, help="seeds whose events.jsonl is kept"
+    )
     grid.add_argument("--out", type=Path, default=DEFAULT_OUT)
     _add_overwrite_arg(grid)
+    grid.add_argument("--resume", action="store_true",
+                      help="skip runs that already have a metrics.json (finish an interrupted grid)")
 
     rep = commands.add_parser("report", help="rebuild summary.csv, paired.csv and summary.md")
     rep.add_argument("--results", type=Path, default=DEFAULT_OUT)
@@ -164,7 +168,7 @@ def check_no_llm_overwrite(specs: Sequence[RunSpec], out: Path, overwrite: bool)
 
 def grid_specs(
     scenarios: Sequence[str], conditions: Sequence[str], seeds: Sequence[int],
-    repeats: int, backend: str, model: str | None,
+    repeats: int, backend: runner.BackendKind, model: str | None,
 ) -> list[RunSpec]:
     """Builds the grid's run specs in a deterministic order.
 
@@ -198,11 +202,14 @@ def describe(result: RunResult) -> str:
         The line.
     """
     s, m = result.spec, result.metrics
-    rate = "-" if m.red_in_window_rate is None else f"{m.red_in_window_rate:.2f}"
+    def num(value: float | None, pattern: str) -> str:
+        return "-" if value is None else pattern.format(value)
+
     return (
         f"{s.scenario}/{s.condition.value}/{runner.backend_label(s)} seed {s.seed} r{s.repeat}: "
-        f"served {m.victims_served}/{m.patients_total} ({m.served_rate:.2f}), RED in window {rate}, "
-        f"score {m.survival_weighted_score:.3f}, messages {m.messages_total}, fallbacks {m.fallbacks}"
+        f"served {m.victims_served}/{m.patients_total} ({num(m.served_rate, '{:.2f}')}), "
+        f"RED in window {num(m.red_in_window_rate, '{:.2f}')}, "
+        f"score {num(m.survival_weighted_score, '{:.3f}')}, messages {m.messages_total}, fallbacks {m.fallbacks}"
     )
 
 
@@ -247,8 +254,12 @@ def cmd_grid(args: argparse.Namespace) -> int:
     if args.backend == "offline" and args.repeats > 1:
         # Offline runs are deterministic: repeats are copies and would inflate the sign test.
         raise ValueError("--repeats > 1 needs an LLM backend; offline runs are deterministic")
-    specs = grid_specs(args.scenarios, args.conditions, seeds, args.repeats, args.backend, args.model)
-    check_no_llm_overwrite([runner.resolve_spec(s) for s in specs], args.out, args.overwrite)
+    specs = [runner.resolve_spec(s)
+             for s in grid_specs(args.scenarios, args.conditions, seeds, args.repeats, args.backend, args.model)]
+    if args.resume:  # finished runs are kept, so the overwrite guard below only sees the missing ones
+        specs = [s for s in specs if not (runner.run_dir(args.out, s, runner.backend_label(s))
+                                          / runner.METRICS_FILE).exists()]
+    check_no_llm_overwrite(specs, args.out, args.overwrite)
     print(f"grid: {len(specs)} runs ({len(args.scenarios)} scenarios x {len(args.conditions)} conditions "
           f"x {len(seeds)} seeds x {args.repeats} repeats), backend {args.backend}, out {args.out}")
     runner.run_grid(specs, args.out, keep_logs_for_seeds=frozenset(keep), progress=_print_progress)
@@ -290,7 +301,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         from argparse).
     """
     args = build_parser().parse_args(argv)
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO if args.verbose else logging.WARNING, format="%(levelname)s %(name)s: %(message)s"
+    )
     try:
         return COMMANDS[args.command](args)
     except Exception as error:  # top-level boundary: report and exit non-zero

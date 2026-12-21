@@ -1,7 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "web": { "root": "web/" },
+    "web": {
+      "root": "web/",
+      "bindings": [{ "type": "service", "service": "api", "format": "url", "env": "API_INTERNAL_URL" }]
+    },
     "api": { "root": "./", "entrypoint": "server.main:app" }
   },
   "rewrites": [

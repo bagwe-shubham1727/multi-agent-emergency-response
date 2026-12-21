@@ -36,9 +36,6 @@ from emergency_sim.domain.scenario import (
 FLOAT_HOME: Final = "FLOAT"
 """``StaffSpec.home`` value of float-pool staff."""
 
-CARDIAC_ARREST: Final = "cardiac arrest"
-"""Victim condition that receives field care when an ALS unit reaches the scene."""
-
 TIME_DECIMALS: Final = 1
 """Every scheduled time is rounded to this many decimals (0.1 min)."""
 

@@ -7,15 +7,15 @@ export type Metrics = {
   red_response_mean_min: number | null;
   patients_total: number;
   victims_served: number;
-  served_rate: number;
+  served_rate: number | null;
   red_total: number;
   red_in_window: number;
   red_in_window_rate: number | null;
   unserved_critical: number;
   deteriorated: number;
-  survival_weighted_score: number;
+  survival_weighted_score: number | null;
   door_to_doctor_mean_min: number | null;
-  ambulance_utilisation: number;
+  ambulance_utilisation: number | null;
   conflicts: number;
   messages_total: number;
   agent_calls: number;
@@ -39,7 +39,8 @@ export type StoredRun = {
 
 export type LiveRun = { run_id: string; scenario: string; condition: string; seed: number; metrics: Metrics };
 
-export type Catalogue = { scenarios: string[]; conditions: string[] };
+/** Served by /api/scenarios: the single source for what the API accepts. */
+export type Catalogue = { scenarios: string[]; conditions: string[]; models: string[] };
 
 export class ApiError extends Error {
   constructor(
@@ -50,7 +51,7 @@ export class ApiError extends Error {
   }
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init);
   if (!res.ok) {
     let detail = res.statusText;
@@ -64,14 +65,14 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getCatalogue = () => api<Catalogue>("/api/scenarios");
+export const catalogueQuery = { queryKey: ["catalogue"], queryFn: getCatalogue };
 
+/** Recorded runs only: visitors' live runs share the table and must not crowd them out of the page. */
 export function listRuns(filters: { scenario?: string; condition?: string; backend?: string }) {
-  const qs = new URLSearchParams({ limit: "500" });
+  const qs = new URLSearchParams({ limit: "500", source: "recorded" });
   for (const [k, v] of Object.entries(filters)) if (v) qs.set(k, v);
   return api<StoredRun[]>(`/api/runs?${qs}`);
 }
-
-export const getRun = (id: string) => api<StoredRun>(`/api/runs/${encodeURIComponent(id)}`);
 
 export const startRun = (body: { scenario: string; condition: string; seed: number }) =>
   api<LiveRun>("/api/runs", {
@@ -80,7 +81,9 @@ export const startRun = (body: { scenario: string; condition: string; seed: numb
     body: JSON.stringify(body),
   });
 
-// Short, human names for the condition and backend codes the simulator uses.
+// Short, human names for the codes the simulator uses (display only; the codes come from the API).
+export const SCENARIO_NAMES: Record<string, string> = { normal: "Normal day", surge: "Surge", constrained: "Constrained" };
+
 export const CONDITION_NAMES: Record<string, string> = {
   b0: "Baseline, no agents",
   "b0-cues": "Baseline with call cues",

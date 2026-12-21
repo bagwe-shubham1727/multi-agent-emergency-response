@@ -6,8 +6,9 @@ import pytest
 
 from dashboard import figures, replay
 from emergency_sim import geo
-from emergency_sim.domain.enums import Condition
-from tests.test_dashboard_replay import HORIZON, fixture_run, summary_frame
+from emergency_sim.domain.enums import Condition, StaffRole
+from emergency_sim.domain.log_records import SnapshotRecord
+from tests.dashboard_fixtures import HORIZON, fixture_run, summary_frame
 
 
 @pytest.fixture(scope="module")
@@ -202,3 +203,23 @@ def test_full_blue_is_not_reused_for_resources() -> None:
     resource = [*figures.BED_COLORS.values(), *figures.UTILISATION_COLORS.values(),
                 *figures.STATUS_GROUP_COLORS.values(), *(c for pair in figures.ROLE_COLORS.values() for c in pair)]
     assert not {figures.CONDITION_COLORS["full"], figures.CONDITION_COLORS["b1"]} & set(resource)
+
+
+def _with_finishing_doctor(snap: SnapshotRecord) -> SnapshotRecord:
+    """Adds an off-shift doctor still finishing 2 patients, covered by an on-shift colleague (not eligible)."""
+    h = snap.view.hospitals[0]
+    on = next(s for s in h.staff if s.role is StaffRole.DOCTOR and s.on_shift)
+    finishing = on.model_copy(update={"staff_id": "DR-OLD", "on_shift": False, "load": 2})
+    hospitals = (h.model_copy(update={"staff": (*h.staff, finishing)}), *snap.view.hospitals[1:])
+    return snap.model_copy(update={"view": snap.view.model_copy(update={"hospitals": hospitals})})
+
+
+@pytest.mark.parametrize("t", [0, 10, 15, 19])
+def test_staff_chart_counts_the_same_staff_as_the_tiles(run: replay.RunLog, t: float) -> None:
+    snap = _with_finishing_doctor(replay.snapshot_at(run, t))
+    summary = replay.resource_summary(snap.view)
+    fig = figures.staff_load(snap)
+    hospitals = len(snap.view.hospitals)  # the float-pool bar is not "in care"
+    for (cap, load), expected in zip(((0, 1), (2, 3)), ((summary.doctor_capacity, summary.doctor_load),
+                                                         (summary.nurse_capacity, summary.nurse_load)), strict=True):
+        assert (sum(fig.data[cap].y[:hospitals]), sum(fig.data[load].y[:hospitals])) == expected

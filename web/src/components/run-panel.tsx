@@ -1,15 +1,8 @@
 "use client";
 
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ApiError, CONDITION_NAMES, fmt, type LiveRun, startRun } from "@/lib/api";
-
-const SCENARIOS = [
-  { id: "normal", name: "Normal day" },
-  { id: "surge", name: "Surge" },
-  { id: "constrained", name: "Constrained" },
-];
-const CONDITIONS = Object.keys(CONDITION_NAMES);
+import { ApiError, CONDITION_NAMES, catalogueQuery, fmt, type LiveRun, SCENARIO_NAMES, startRun } from "@/lib/api";
 
 type Result = LiveRun & { elapsedMs: number };
 
@@ -17,6 +10,7 @@ export function RunPanel() {
   const [scenario, setScenario] = useState("surge");
   const [condition, setCondition] = useState("full");
   const [seed, setSeed] = useState(7380);
+  const catalogue = useQuery(catalogueQuery);
   const run = useMutation<Result, Error>({
     mutationFn: async () => {
       const t0 = performance.now();
@@ -51,16 +45,10 @@ export function RunPanel() {
       <fieldset className="run-panel__field">
         <legend>Scenario</legend>
         <div className="segmented">
-          {SCENARIOS.map((s) => (
-            <label key={s.id} className="segmented__opt">
-              <input
-                type="radio"
-                name="scenario"
-                value={s.id}
-                checked={scenario === s.id}
-                onChange={() => setScenario(s.id)}
-              />
-              <span>{s.name}</span>
+          {catalogue.data?.scenarios.map((id) => (
+            <label key={id} className="segmented__opt">
+              <input type="radio" name="scenario" value={id} checked={scenario === id} onChange={() => setScenario(id)} />
+              <span>{SCENARIO_NAMES[id] ?? id}</span>
             </label>
           ))}
         </div>
@@ -70,9 +58,9 @@ export function RunPanel() {
         <label className="field">
           <span>Condition</span>
           <select value={condition} onChange={(e) => setCondition(e.target.value)}>
-            {CONDITIONS.map((c) => (
+            {catalogue.data?.conditions.map((c) => (
               <option key={c} value={c}>
-                {CONDITION_NAMES[c]}
+                {CONDITION_NAMES[c] ?? c}
               </option>
             ))}
           </select>
@@ -88,12 +76,13 @@ export function RunPanel() {
             onChange={(e) => setSeed(Number(e.target.value))}
           />
         </label>
-        <button type="submit" className="btn btn--primary" disabled={run.isPending}>
+        <button type="submit" className="btn btn--primary" disabled={run.isPending || !catalogue.data}>
           {run.isPending ? "Running" : "Run"}
         </button>
       </div>
 
-      <dl className="readings" aria-live="polite" aria-busy={run.isPending}>
+      {/* Not a live region: the status line below announces each run once. */}
+      <dl className="readings">
         {readings.map(([label, value]) => (
           <div key={label} className="readings__cell">
             <dt>{label}</dt>
@@ -111,7 +100,8 @@ export function RunPanel() {
             <span className="measured">{(run.data.elapsedMs / 1000).toFixed(2)} s</span>
           </>
         )}
-        {run.isIdle && "Same seed, same world: compare conditions on identical calls."}
+        {run.isIdle && catalogue.isError && "Could not load the scenario list. Reload the page to try again."}
+        {run.isIdle && !catalogue.isError && "Same seed, same world: compare conditions on identical calls."}
       </p>
     </form>
   );
