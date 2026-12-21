@@ -10,6 +10,7 @@ marketplace stores, all free tier, region `iad1`, connected to the project's env
 | Vercel Blob `emergency-mas-events` (public) | 61 recorded `events.jsonl` logs under `events/` | `BLOB_READ_WRITE_TOKEN` (seeding only) | `vercel blob create-store` |
 | Upstash Redis `emergency-mas-ratelimit` | fixed-window rate-limit counters, keys `rl:*`, 60 s TTL | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | `vercel integration add upstash/upstash-kv` |
 | Sentry | API errors, scrubbed of OpenAI keys | `SENTRY_DSN` | **owner must set it** (see Monitoring) |
+| Shared secret (no store) | lets the web service pass the visitor's IP to the API (see below) | `INTERNAL_API_SECRET` (both services) | `openssl rand -hex 32`, then `vercel env add ... --sensitive` |
 
 On Vercel the API refuses to start without `DATABASE_URL` and the two `KV_REST_API_*` variables
 (`server/store.py`), so a missing store shows up as a failed deploy or 500s on every `/api/*` route,
@@ -22,6 +23,12 @@ never as an unlimited public endpoint.
 | New offline runs (`POST /api/runs`, MCP `run_simulation`) | 10 per minute per IP | `RUNS_PER_MINUTE`, `server/store.py` |
 | Playground calls (`POST /api/playground/decide`) | 10 per minute per IP | same limiter, key `play:` |
 | Reads (every `/api/runs*`, `/api/playground/*` and `/api/mcp` request, any method) | 120 per minute per IP | `READS_PER_MINUTE`, `server/main.py` |
+
+Per IP means the visitor's IP. Vercel replaces `x-forwarded-for` with its own egress IP on the internal
+`web→api` service binding, so server-rendered pages send the visitor's IP in `x-visitor-ip`, which the
+API trusts only when `x-internal-secret` matches `INTERNAL_API_SECRET` (`client_ip`, `server/api.py`).
+If that variable is missing, server-rendered reads from all visitors share one bucket. To rotate it, add a
+new value for Production and Preview and redeploy.
 
 A repeat of a run that is already stored is served from Postgres and counts only as a read, not as a new run.
 
@@ -54,11 +61,13 @@ E2E_BASE_URL=$P VERCEL_AUTOMATION_BYPASS_SECRET=<secret> npm --prefix web run e2
 
 ## Reseed the stores
 
-Needed after recreating Neon or Blob, or after re-running the evaluation grid. Safe to re-run:
-a run whose row already has an `events_url` is not uploaded again.
+Needed after recreating Neon or Blob, or after re-running the evaluation grid. Safe to re-run: each
+log is stored as `events/<run_id>-<sha256 prefix>.jsonl`, so an unchanged log is not uploaded again,
+while a changed one gets a new URL (no stale CDN copy) and its old blob is deleted once the row points at
+the new one. Metrics rows are always refreshed.
 
 ```bash
-npx vercel env pull .env.local
+npx vercel env pull .env.local --environment=production
 set -a; source .env.local; set +a
 PYTHONPATH=. .venv/bin/python scripts/seed_store.py --dry-run   # 481 runs, 61 logs expected
 PYTHONPATH=. .venv/bin/python scripts/seed_store.py             # about 6 minutes, 215 MB to Blob
