@@ -79,6 +79,7 @@ export function listRuns(filters: { scenario?: string; condition?: string; backe
 
 export const startRun = (body: { scenario: string; condition: string; seed: number }) =>
   api<LiveRun>("/api/runs", {
+    signal: AbortSignal.timeout(30_000), // a cold start plus a ~2 s run
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -118,6 +119,8 @@ export const listCalls = (runId: string) => api<CallSummary[]>(`/api/playground/
 
 export const decide = (body: { run_id: string; seq: number; model: string }, key: string) =>
   api<Decision>("/api/playground/decide", {
+    // The server allows 20 s per OpenAI request over up to 10 turns; never abort before it gives up.
+    signal: AbortSignal.timeout(210_000),
     method: "POST",
     headers: { "content-type": "application/json", "x-openai-key": key },
     body: JSON.stringify(body),

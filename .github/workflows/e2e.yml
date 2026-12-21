@@ -1,13 +1,18 @@
 name: e2e
 
-# Playwright smoke tests against a deployed site: called by `deploy` on each production candidate,
-# run on Vercel deployment_status events if the Vercel GitHub integration is ever connected, or by hand.
+# Playwright smoke tests against a deployed site: called by `deploy` on each production candidate, or by hand.
 on:
-  deployment_status:
   workflow_call:
     inputs:
       base_url:
         type: string
+        required: true
+      ref:
+        description: Commit whose tests to run (the one being deployed)
+        type: string
+        required: true
+    secrets:
+      VERCEL_AUTOMATION_BYPASS_SECRET:
         required: true
   workflow_dispatch:
     inputs:
@@ -20,19 +25,19 @@ permissions:
 
 jobs:
   smoke:
-    # inputs.base_url is set by workflow_call and workflow_dispatch; github.event_name is the caller's event.
-    if: inputs.base_url != '' || github.event.deployment_status.state == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
         working-directory: web
     env:
-      E2E_BASE_URL: ${{ inputs.base_url || github.event.deployment_status.environment_url }}
+      E2E_BASE_URL: ${{ inputs.base_url }}
       # Project settings > Deployment Protection > Protection Bypass for Automation.
       VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}  # workflow_dispatch has no ref input: test the branch run from
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
           node-version: 24

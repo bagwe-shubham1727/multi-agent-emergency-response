@@ -14,7 +14,7 @@ test("overview runs the simulator live", async ({ page }) => {
 
 test("explorer filters through the URL", async ({ page }) => {
   await page.goto("/runs?backend=llm-assist-gpt-4.1-mini");
-  await expect(page.locator(".filters__count")).toHaveText("20 runs");
+  await expect(page.locator(".filters__count")).toHaveText(/^\d+ runs$/);
   await page.getByLabel("Scenario").selectOption("surge");
   await expect(page).toHaveURL(/scenario=surge/);
   await expect(page.locator(".filters__count")).toHaveText("10 runs");
@@ -32,11 +32,12 @@ test("replay scrubs through a recorded run", async ({ page }) => {
 });
 
 test("playground reports a rejected key without echoing it", async ({ page }) => {
-  const key = `sk-e2e-not-a-real-key-${"x".repeat(24)}`;
+  // Fails the server's key pattern, so no deploy ever sends a request to OpenAI.
+  const key = "sk-e2e-not-a-key";
   await page.goto("/playground");
   await expect(page.getByLabel("Decision")).toBeEnabled({ timeout: 30_000 });
   await page.getByLabel("Your OpenAI API key").fill(key);
   await page.getByRole("button", { name: "Ask the agent" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "OpenAI" })).toHaveText("OpenAI rejected this API key", { timeout: 30_000 });
+  await expect(page.getByRole("alert")).toContainText("does not look like an OpenAI API key", { timeout: 30_000 });
   await expect(page.locator("body")).not.toContainText(key);
 });

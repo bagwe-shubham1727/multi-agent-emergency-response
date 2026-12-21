@@ -96,7 +96,7 @@ typecheck and build, and the Go tests; `e2e.yml` runs Playwright against a deplo
 
 Operations: [docs/runbook.md](docs/runbook.md). Decisions: [ADR 0001](docs/adr/0001-web-architecture.md)
 (architecture), [0002](docs/adr/0002-stores-and-limits.md) (stores, cache, limits),
-[0003](docs/adr/0003-byo-key-playground.md) (playground), [0004](docs/adr/0004-mcp-server.md) (MCP).
+[0003](docs/adr/0003-byo-key-playground.md) (playground), [0004](docs/adr/0004-mcp-server.md) (MCP), [0005](docs/adr/0005-abuse-limits-and-caching.md) (abuse limits, caching).
 Load testing: [loadtest/](loadtest/README.md) is a standalone Go tool (standard library only, not deployed)
 that reports per-endpoint p50/p95/p99 latency and throughput; measured local numbers are in its README.
 

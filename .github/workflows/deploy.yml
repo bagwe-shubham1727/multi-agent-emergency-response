@@ -6,7 +6,8 @@ name: deploy
 #   2. check its deep health and one recorded run,
 #   3. run the Playwright smoke tests against it,
 #   4. promote it (alias only, no rebuild: the tested build is the one that goes live),
-#   5. check the public domain, and roll back to the previous production deployment if that fails.
+#   5. check the public domain, and roll back to the deployment it replaced if that fails.
+# A run whose commit is no longer the tip of main skips every step (the newer commit's run deploys).
 # Needs repo secrets VERCEL_TOKEN and VERCEL_AUTOMATION_BYPASS_SECRET (docs/runbook.md, "Deploy and roll back").
 on:
   workflow_run:
@@ -44,7 +45,8 @@ jobs:
     timeout-minutes: 15
     environment: production
     outputs:
-      url: ${{ steps.deploy.outputs.url }}
+      url: ${{ steps.deploy.outputs.url }}  # empty when skipped
+      sha: ${{ github.event.workflow_run.head_sha || github.sha }}
     env:
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
@@ -54,13 +56,29 @@ jobs:
         run: |
           [ -n "$VERCEL_TOKEN" ] || { echo "::error::repo secret VERCEL_TOKEN is not set (see docs/runbook.md)"; exit 1; }
           [ -n "$BYPASS" ] || { echo "::error::repo secret VERCEL_AUTOMATION_BYPASS_SECRET is not set"; exit 1; }
+      - name: Skip if main has moved on
+        # ci runs can finish out of order; only the tip of main may deploy, or an older green commit
+        # could replace a newer one in production. The newer commit's own run deploys it.
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$tip" != "$SHA" ]; then
+            echo "::notice::main is at $tip, not $SHA; skipping (the newer commit deploys itself)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        if: steps.tip.outputs.skip != 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}  # exactly the commit ci tested
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        if: steps.tip.outputs.skip != 'true'
         with:
           node-version: 24
       - name: Build a production deployment (domain not assigned yet)
+        if: steps.tip.outputs.skip != 'true'
         id: deploy
         run: |
           npx --yes "$VERCEL_CLI" deploy --prod --skip-domain --yes --json --token "$VERCEL_TOKEN" \
@@ -71,6 +89,7 @@ jobs:
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Candidate: $url" >> "$GITHUB_STEP_SUMMARY"
       - name: Check the candidate's dependencies and data
+        if: steps.tip.outputs.skip != 'true'
         env:
           URL: ${{ steps.deploy.outputs.url }}
         run: |
@@ -80,10 +99,13 @@ jobs:
 
   e2e:
     needs: candidate
+    if: needs.candidate.outputs.url != ''
     uses: ./.github/workflows/e2e.yml
     with:
       base_url: ${{ needs.candidate.outputs.url }}
-    secrets: inherit
+      ref: ${{ needs.candidate.outputs.sha }}  # the tests of the commit being deployed
+    secrets:
+      VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
 
   promote:
     needs: [candidate, e2e]
@@ -98,6 +120,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
           node-version: 24
+      - name: Record the current production deployment
+        id: prev
+        run: |
+          prev=$(npx --yes "$VERCEL_CLI" inspect "$PRODUCTION_URL" --json --token "$VERCEL_TOKEN" | jq -r .id)
+          [[ "$prev" == dpl_* ]] || { echo "::error::could not read the current production deployment"; exit 1; }
+          echo "id=$prev" >> "$GITHUB_OUTPUT"
       - name: Promote the tested build
         id: promote
         env:
@@ -110,4 +138,6 @@ jobs:
           curl --fail --silent --show-error --retry 3 --retry-delay 5 -o /dev/null "$PRODUCTION_URL/"
       - name: Roll back to the previous production deployment
         if: failure() && steps.promote.outcome == 'success'
-        run: npx --yes "$VERCEL_CLI" rollback --yes --timeout 5m --token "$VERCEL_TOKEN"
+        env:
+          PREV: ${{ steps.prev.outputs.id }}  # by id: "the previous deployment" may not be the one we replaced
+        run: npx --yes "$VERCEL_CLI" rollback "$PREV" --yes --timeout 5m --token "$VERCEL_TOKEN"

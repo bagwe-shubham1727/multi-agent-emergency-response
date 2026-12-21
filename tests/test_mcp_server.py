@@ -82,8 +82,10 @@ def test_run_simulation_rejects_bad_input(deps: Any) -> None:
 def test_list_and_get_runs(deps: Any) -> None:
     store, _ = deps
     call("run_simulation", scenario="normal", condition="b0")
-    [summary] = call("list_runs", scenario="normal")["structuredContent"]["runs"]
-    assert store.list_args == {"scenario": "normal", "condition": None, "backend": None, "source": None, "limit": 20}
+    [summary] = call("list_runs", scenario="normal", source="live")["structuredContent"]["runs"]
+    assert store.list_args == {"scenario": "normal", "condition": None, "backend": None, "source": "live", "limit": 20}
+    call("list_runs")
+    assert store.list_args["source"] == "recorded"  # agents see the curated runs unless they ask for live ones
     assert summary["run_id"] == "normal-b0-offline-s7380-r0" and summary["backend"] == "offline"
     assert 0.0 <= summary["survival_weighted_score"] <= 1.0 and "response_time_mean_min" in summary
     assert "served_rate" not in summary and summary["events_url"] is None

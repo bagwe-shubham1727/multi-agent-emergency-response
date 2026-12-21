@@ -309,6 +309,25 @@ def test_recorded_runs_and_catalogue_are_cdn_cacheable(deps: Any) -> None:
     store.rows[live]["source"] = "recorded"
     assert "s-maxage" in client.get(f"/api/runs/{live}").headers["cache-control"]
     assert "cache-control" not in client.get("/api/runs/nope").headers  # errors are never cached
+    assert "s-maxage" in client.get("/api/runs?source=recorded").headers["cache-control"]
+    assert "cache-control" not in client.get("/api/runs").headers  # the unfiltered list includes live rows
+
+
+def test_busy_simulator_sheds_new_runs_with_503(deps: Any) -> None:
+    _store, limiter = deps
+    limiter.limit = 2  # the shed attempt already spent one
+    assert api._RUN_SLOTS.acquire(blocking=False) and api._RUN_SLOTS.acquire(blocking=False)
+    try:
+        res = client.post("/api/runs", json=RUN)
+    finally:
+        api._RUN_SLOTS.release()
+        api._RUN_SLOTS.release()
+    assert res.status_code == 503 and res.headers["retry-after"] == "10"
+    assert client.post("/api/runs", json=RUN).status_code == 200  # slots are released
+
+
+def test_health_answers_head_probes() -> None:
+    assert client.head("/api/health").status_code == 200
 
 
 def test_every_request_logs_one_structured_line(deps: Any) -> None:

@@ -13,11 +13,12 @@ import time
 from typing import Annotated, Any
 
 import psycopg
-from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from emergency_sim.domain.enums import Condition
 from server import api, mcp_server, observability, playground
 from server.api import LimiterDep, RunRequest, RunResponse, StoreDep, client_ip, execute_run, require_store
 from server.store import LimiterUnavailable, get_limiter
@@ -95,7 +96,7 @@ async def playground_failed(_request: Request, error: playground.PlaygroundError
     return JSONResponse({"detail": str(error)}, error.status)
 
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])  # uptime monitors often probe with HEAD
 def health(store: StoreDep, limiter: LimiterDep, response: Response, deep: bool = False) -> dict[str, Any]:
     """Liveness by default; ``?deep=1`` also checks Neon (``select 1``) and Upstash (``PING``), 503 if either fails."""
     if not deep:
@@ -118,7 +119,9 @@ def health(store: StoreDep, limiter: LimiterDep, response: Response, deep: bool 
 
 # Recorded runs and the catalogue change only on a deploy or reseed: let Vercel's CDN serve repeats, so a
 # shared link does not cost a Neon query and two Upstash commands per view. Errors are never cached.
-IMMUTABLE = "public, s-maxage=300, stale-while-revalidate=3600"
+# The stale window stays short: a reseed deletes replaced event logs, and a cached row must not point at one
+# for long (docs/runbook.md, "Reseed the stores").
+IMMUTABLE = "public, s-maxage=300, stale-while-revalidate=60"
 
 
 @app.get("/api/scenarios")
@@ -127,7 +130,21 @@ def scenarios(response: Response) -> dict[str, list[str]]:
     return api.scenarios()
 
 
-app.get("/api/runs")(api.list_runs)
+@app.get("/api/runs")
+def list_runs(
+    store: StoreDep,
+    response: Response,
+    scenario: api.ScenarioName | None = None,
+    condition: Condition | None = None,
+    backend: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    source: api.Source | None = None,
+) -> list[api.StoredRun]:
+    """Lists stored runs; the recorded list (the explorer's first request) is CDN-cacheable."""
+    rows = api.list_runs(store, scenario, condition, backend, limit, source)
+    if source == "recorded":
+        response.headers["Cache-Control"] = IMMUTABLE
+    return rows
 
 
 @app.get("/api/runs/{run_id}")

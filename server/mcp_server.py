@@ -7,7 +7,7 @@ Store and limiter come from the same FastAPI dependencies (and test overrides) a
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
 from mcp.server.mcpserver import Context, MCPServer
@@ -58,9 +58,10 @@ def list_runs(
     condition: Condition | None = None,
     backend: str | None = None,
     limit: Annotated[int, Field(ge=1, le=500)] = 20,
+    source: Literal["recorded", "live"] | None = "recorded",
 ) -> dict[str, list[dict[str, Any]]]:
-    """Compact summaries of recorded and live runs; backend is e.g. 'offline' or 'llm-assist-gpt-4.1-mini'."""
-    rows = _rest(lambda: api.list_runs(_dep(get_store), scenario, condition, backend, limit))
+    """Compact run summaries (recorded by default); backend is e.g. 'offline' or 'llm-assist-gpt-4.1-mini'."""
+    rows = _rest(lambda: api.list_runs(_dep(get_store), scenario, condition, backend, limit, source))
     return {"runs": [
         {"run_id": r.run_id, "scenario": r.scenario, "condition": r.condition, "backend": r.backend, "seed": r.seed,
          **{k: r.metrics[k] for k in HEADLINE_METRICS if k in r.metrics}, "events_url": r.events_url}

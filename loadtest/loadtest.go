@@ -109,7 +109,10 @@ func (cfg *config) request(ctx context.Context, name string, seed int) (*http.Re
 		return http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	}
 	post := func(b runBody) (*http.Request, error) {
-		body, _ := json.Marshal(b)
+		body, err := json.Marshal(b)
+		if err != nil {
+			return nil, err
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/runs", bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")

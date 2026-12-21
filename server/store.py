@@ -7,6 +7,7 @@ Both read their connection settings from the environment Vercel injects
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
@@ -17,6 +18,8 @@ import httpx
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+log = logging.getLogger(__name__)
 
 SCHEMA = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 COLUMNS = "run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url, created_at"
@@ -80,7 +83,7 @@ class RunStore:
             if overwrite
             else "do update set metrics = excluded.metrics where runs.source = 'live' and excluded.source = 'live'"
         )
-        self._execute(
+        cur = self._execute(
             "insert into runs (run_id, scenario, condition, backend, seed, repeat, source, metrics, events_url)"
             " select %(run_id)s, %(scenario)s, %(condition)s, %(backend)s, %(seed)s, %(repeat)s,"
             " %(source)s, %(metrics)s, %(events_url)s"
@@ -88,6 +91,8 @@ class RunStore:
             f" on conflict (run_id) {on_conflict}",
             {**row, "metrics": Jsonb(row["metrics"]), "cap": MAX_LIVE_ROWS},
         )
+        if cur.rowcount == 0 and row["source"] == "live":
+            log.warning("live run %s not cached: the live-run cache is full or holds a recorded row", row["run_id"])
 
     def delete_live(self) -> int:
         """Drops every cached live run (after a reseed their numbers may come from older code)."""

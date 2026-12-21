@@ -22,7 +22,14 @@ never as an unlimited public endpoint.
 |---|---|---|
 | New offline runs (`POST /api/runs`, MCP `run_simulation`) | 10 per minute per IP | `RUNS_PER_MINUTE`, `server/store.py` |
 | Playground calls (`POST /api/playground/decide`) | 10 per minute per IP | same limiter, key `play:` |
-| Reads (every `/api/runs*`, `/api/playground/*` and `/api/mcp` request, any method) | 120 per minute per IP | `READS_PER_MINUTE`, `server/main.py` |
+| Reads (every `/api/runs*`, `/api/playground/*`, `/api/mcp` and `/api/health?deep=1` request) | 120 per minute per IP | `READS_PER_MINUTE`, `server/main.py` |
+| New offline runs from everyone together | 60 per minute, then 503 `Retry-After: 30` | `GLOBAL_RUNS_PER_MINUTE`, `server/api.py` |
+| Offline runs computing at once | 2 per instance, then 503 `Retry-After: 10` | `_RUN_SLOTS`, `server/api.py` |
+| Playground calls waiting on OpenAI at once | 2 per instance, 20 s each, then 503 | `_SLOTS`, `server/playground.py` |
+| Cached live runs | 5,000 rows; past that, new live runs are computed but not cached (warning logged) | `MAX_LIVE_ROWS`, `server/store.py` |
+
+Per IP means per IPv4 address, or per IPv6 /64 (one subscriber usually holds a whole /64, so rotating
+addresses inside it buys nothing).
 
 Per IP means the visitor's IP. Vercel replaces `x-forwarded-for` with its own egress IP on the internal
 `web→api` service binding, so server-rendered pages send the visitor's IP in `x-visitor-ip`, which the
@@ -31,6 +38,10 @@ If that variable is missing, server-rendered reads from all visitors share one b
 new value for Production and Preview and redeploy.
 
 A repeat of a run that is already stored is served from Postgres and counts only as a read, not as a new run.
+
+The CDN caches `/api/scenarios`, recorded rows of `/api/runs/{id}` and `/api/runs?source=recorded` for
+5 minutes, then serves them stale for at most 60 s while it refetches (ADR 0005). Live rows and errors are
+never cached.
 
 When a dependency fails the API degrades instead of returning 500s:
 
@@ -50,7 +61,14 @@ Pushes to `main` deploy themselves. When `ci` passes on a push, `.github/workflo
 5. checks the public domain, and runs `vercel rollback` if that fails.
 
 A failure at any step before 4 leaves production untouched. Deploys run one at a time and are never
-cancelled halfway. To redeploy `main` by hand: Actions → deploy → Run workflow.
+cancelled halfway. A run whose commit is no longer the tip of `main` skips itself, so a slow, older run
+cannot replace a newer deploy. The rollback targets the deployment that step 4 replaced, recorded by id.
+Vercel's own Git deploys are off (`"git": {"deploymentEnabled": false}` in `vercel.json`): this
+workflow is the only path to production.
+
+`deploy.yml` does not migrate the database. A change to `server/schema.sql` must be applied first
+(`RunStore.migrate()`, which `scripts/seed_store.py` runs), and must keep working with the code
+already in production until the deploy finishes. To redeploy `main` by hand: Actions → deploy → Run workflow.
 
 It needs two repository secrets:
 
@@ -86,7 +104,9 @@ E2E_BASE_URL=$P VERCEL_AUTOMATION_BYPASS_SECRET=<secret> npm --prefix web run e2
 Needed after recreating Neon or Blob, or after re-running the evaluation grid. Safe to re-run: each
 log is stored as `events/<run_id>-<sha256 prefix>.jsonl`, so an unchanged log is not uploaded again,
 while a changed one gets a new URL (no stale CDN copy) and its old blob is deleted once the row points at
-the new one. Metrics rows are always refreshed.
+the new one. Metrics rows are always refreshed, and cached live runs are dropped (they may predate a
+metrics change). For about a minute after a reseed the CDN may still serve a row whose old log was just
+deleted; the replay then fails to load until the cache refetches.
 
 ```bash
 npx vercel env pull .env.local --environment=production

@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import logging
 import os
+import threading
 import tomllib
 from datetime import datetime
 from pathlib import Path
@@ -83,6 +84,8 @@ if os.environ.get("VERCEL") and not INTERNAL_API_SECRET:
 
 # Every visitor shares this many new (uncached) runs a minute, so rotating addresses cannot buy unlimited CPU.
 GLOBAL_RUNS_PER_MINUTE = 60
+# Runs are pure-Python CPU work sharing one core per instance: two at a time keeps reads on it fast.
+_RUN_SLOTS = threading.BoundedSemaphore(2)
 
 
 def rate_key(ip: str) -> str:
@@ -160,7 +163,12 @@ def execute_run(req: RunRequest, store: RunStore | None, limiter: RateLimiter | 
         raise HTTPException(503, "rate limiter unavailable; try again shortly", headers={"Retry-After": "30"}) from None
     if limiter is not None and not allowed:
         raise HTTPException(429, f"rate limit: {limiter.limit} new runs per minute", headers={"Retry-After": "60"})
-    metrics = run_simulation(spec).metrics
+    if not _RUN_SLOTS.acquire(blocking=False):
+        raise HTTPException(503, "the simulator is busy; try again shortly", headers={"Retry-After": "10"})
+    try:
+        metrics = run_simulation(spec).metrics
+    finally:
+        _RUN_SLOTS.release()
     if store is not None:
         try:
             store.save({"run_id": rid, "scenario": req.scenario, "condition": req.condition.value,

@@ -25,6 +25,8 @@ def row(run_id: str, source: str, score: float) -> dict[str, Any]:
 @pytest.fixture
 def db() -> RunStore:
     assert URL is not None
+    # The fixture drops the table: refuse anything that looks like the real store.
+    assert URL != os.environ.get("DATABASE_URL") and "neon.tech" not in URL, "TEST_DATABASE_URL must be a scratch DB"
     s = RunStore(URL)
     s._execute("drop table if exists runs")
     s.migrate()
@@ -49,12 +51,15 @@ def test_live_rows_heal_but_never_replace_recorded_ones(db: RunStore) -> None:
     assert score(db, "rec-1") == 0.6  # seeding refreshes
 
 
-def test_list_filters_by_source_and_live_rows_are_capped(db: RunStore, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_list_filters_by_source_and_live_rows_are_capped(
+    db: RunStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(store_module, "MAX_LIVE_ROWS", 2)
     db.save(row("rec-1", "recorded", 0.5), overwrite=True)
     for i in range(3):
         db.save(row(f"live-{i}", "live", 0.1))
     assert db.get("live-2") is None  # over the cap: not stored
+    assert "live run live-2 not cached" in caplog.text
     db.save(row("rec-2", "recorded", 0.5), overwrite=True)  # the cap never blocks seeding
     kw: dict[str, Any] = {"scenario": "normal", "condition": None, "backend": None, "limit": 50}
     assert {r["run_id"] for r in db.list(source="recorded", **kw)} == {"rec-1", "rec-2"}
