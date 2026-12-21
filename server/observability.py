@@ -22,6 +22,7 @@ SECRET_ENV = (
     "REDIS_URL",
     "BLOB_READ_WRITE_TOKEN",
     "SENTRY_DSN",
+    "INTERNAL_API_SECRET",
 )
 
 
