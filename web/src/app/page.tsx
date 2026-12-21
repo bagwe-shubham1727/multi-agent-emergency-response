@@ -31,12 +31,12 @@ export default function Home() {
 
         <section className="container section" aria-labelledby="agents-head">
           <h2 id="agents-head">Who decides what</h2>
-          <div className="panels agents">
+          <div className="roles">
             {AGENTS.map((a) => (
-              <div key={a.role} className="agents__cell">
-                <h3 className="agents__role">{a.role}</h3>
+              <div key={a.role} className="roles__row">
+                <h3>{a.role}</h3>
                 <p>{a.decides}</p>
-                <p className="measured agents__sends">{a.sends}</p>
+                <p className="roles__sends">{a.sends}</p>
               </div>
             ))}
           </div>
@@ -47,46 +47,37 @@ export default function Home() {
 
         <section className="container section" aria-labelledby="record-head">
           <h2 id="record-head">What the record shows</h2>
-          <div className="panels bento">
-            <figure className="bento__lead">
+          <div className="record">
+            <figure className="record__lead">
               <figcaption>RED patients reached inside their window, normal day</figcaption>
-              <p className="reading-was measured">
+              <p className="reading-was">
                 <s>0.471</s> greedy baseline
               </p>
               <p className="reading">0.565</p>
-              <p className="bento__meta">
+              <p className="record__meta">
                 Agents with negotiation, mean of <span className="measured">21</span> paired worlds, better on{" "}
                 <span className="measured">11</span>, worse on <span className="measured">3</span>, sign test{" "}
                 <span className="measured">p = 0.057</span>
               </p>
             </figure>
 
-            <figure className="bento__model">
-              <figcaption>The model really decides</figcaption>
-              <p className="reading reading--s">99.6%</p>
-              <p className="bento__meta">
-                of <span className="measured">4,701</span> agent calls; <span className="measured">17</span> fell
-                back to the rule policy
-              </p>
-            </figure>
-
-            <figure className="bento__trail">
+            <figure className="record__trail">
               <figcaption>One message, as recorded</figcaption>
               <ol className="trail">
                 <li>
-                  <span className="measured trail__t">t 38.0</span>
+                  <span className="trail__t">t 38.0</span>
                   <span className="trail__who">Incident assessment to dispatch</span>
                   <span className="measured">PRIORITY_REPORT INC-01, urgency 100</span>
                 </li>
                 <li>
-                  <span className="measured trail__t">t 38.0</span>
+                  <span className="trail__t">t 38.0</span>
                   <span className="trail__who">Its reason</span>
                   <q>70 base +25 red +2 victims = 97 clipped to 100; cues: not responding, cpr</q>
                 </li>
               </ol>
             </figure>
 
-            <figure className="bento__diff">
+            <figure className="record__diff">
               <figcaption>The LLM agents do not beat the baseline</figcaption>
               <table className="diff">
                 <caption className="visually-hidden">Survival score, surge, five seeds</caption>
@@ -107,18 +98,27 @@ export default function Home() {
               </table>
             </figure>
 
-            <figure className="bento__noise">
+            <figure className="record__stat record__model">
+              <figcaption>The model really decides</figcaption>
+              <p className="reading">99.6%</p>
+              <p>
+                of <span className="measured">4,701</span> agent calls; <span className="measured">17</span> fell back to
+                the rule policy
+              </p>
+            </figure>
+
+            <figure className="record__stat record__noise">
               <figcaption>Noise is bigger than the effect</figcaption>
-              <p className="reading-was measured">
+              <p className="reading-was">
                 <s>0.639</s> first run
               </p>
-              <p className="reading reading--s">0.852</p>
-              <p className="bento__meta">the same world, run again</p>
+              <p className="reading">0.852</p>
+              <p>the same world, run again</p>
             </figure>
           </div>
         </section>
 
-        <section className="container section close" aria-labelledby="close-head">
+        <section className="container close" aria-labelledby="close-head">
           <div>
             <h2 id="close-head">Watch a run minute by minute</h2>
             <p className="lead">Every call, message and bed, replayed from its event log.</p>

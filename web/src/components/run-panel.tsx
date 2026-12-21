@@ -39,7 +39,7 @@ export function RunPanel() {
     >
       <div className="panel__head">
         <h2 className="panel__title">Run the city for 180 minutes</h2>
-        <span className="chip chip--cool">rule policy, live</span>
+        <span className="chip chip--accent">rule policy, live</span>
       </div>
 
       <fieldset className="run-panel__field">
@@ -86,7 +86,7 @@ export function RunPanel() {
         {readings.map(([label, value]) => (
           <div key={label} className="readings__cell">
             <dt>{label}</dt>
-            <dd className={`measured${run.isPending ? " is-pending" : ""}`}>{run.isSuccess ? value : "–"}</dd>
+            <dd className={`measured${run.isPending ? " is-pending" : ""}`}>{run.isSuccess ? value : "-"}</dd>
           </div>
         ))}
       </dl>
@@ -108,7 +108,8 @@ export function RunPanel() {
 }
 
 function RunError({ error }: { error: Error }) {
+  // The read limit and the new-run limit both answer 429; the server's text says which one was hit.
   if (error instanceof ApiError && error.status === 429)
-    return <>Ten new runs a minute per visitor. Wait a minute, or rerun a seed you already ran.</>;
+    return <>Rate limited ({error.message}). Wait a minute, or rerun a seed you already ran.</>;
   return <>The run failed: {error.message}. Try again.</>;
 }
