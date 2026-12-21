@@ -314,7 +314,7 @@ async function build() {
     ]],
     ["Built so the comparison is fair", [
       "Agents see only a public view: no hidden triage, true victim counts or deadlines",
-      "Layer rules are enforced by an import test; 830 tests pass without an API key",
+      "Layer rules are enforced by an import test; 900+ tests pass without an API key",
     ]],
   ];
   panels.forEach(([h, lines], k) => {
@@ -435,7 +435,7 @@ async function build() {
   // ---------- 7. results ----------
   const s7 = pres.addSlide({ masterName: "Content", sectionTitle: "Evaluation" });
   s7.addText("Same information: negotiation wins under pressure", { placeholder: "title" });
-  s7.addText("Full vs greedy with the same caller-report cues (B0-cues): clearly better; vs plain B0: faster, and more RED treated in time when constrained", { placeholder: "subtitle" });
+  s7.addText("Full vs B0-cues (same caller cues): clearly better; vs plain B0: faster, and more RED in time when constrained", { placeholder: "subtitle" });
   const conds = ["b0", "b0-cues", "b1", "full"];
   const labels = { b0: "B0", "b0-cues": "B0-cues", b1: "B1", full: "Full" };
   s7.addChart(pres.charts.BAR, conds.map(c => ({ name: labels[c], labels: ["Normal", "Surge", "Constrained"], values: SCN.map(s => mean(s, c, "survival_weighted_score")) })), {
@@ -599,7 +599,7 @@ async function build() {
   s12.addText([
     { text: "Reproduce it", options: { fontSize: 17, bold: true, color: C.background1, breakLine: true } },
     { text: "Seeded data: same seed, same world", options: { bullet: true, fontSize: 14, color: C.background2, breakLine: true } },
-    { text: "830 tests, no API key needed", options: { bullet: true, fontSize: 14, color: C.background2, breakLine: true } },
+    { text: "900+ tests, no API key needed", options: { bullet: true, fontSize: 14, color: C.background2, breakLine: true } },
     { text: "One CLI command reruns all 441 runs", options: { bullet: true, fontSize: 14, color: C.background2, breakLine: true } },
     { text: "Every run writes metrics.json and an event log", options: { bullet: true, fontSize: 14, color: C.background2 } },
   ], { x: 8.75, y: 1.85, w: 3.8, h: 3.3, margin: 0, valign: "top", paraSpaceAfter: 6, isTextBox: true, objectName: "repro-text" });

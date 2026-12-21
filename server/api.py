@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
+import os
 import tomllib
 from datetime import datetime
 from pathlib import Path
@@ -71,7 +73,17 @@ def require_store(store: RunStore | None) -> RunStore:
     return store
 
 
+# Server components call the API over Vercel's service binding, where Vercel replaces x-forwarded-for with its
+# own egress IP, so every visitor would share one read bucket. The web service passes the visitor's IP in
+# x-visitor-ip instead, trusted only alongside this shared secret (set in both services' env).
+INTERNAL_API_SECRET: str = os.environ.get("INTERNAL_API_SECRET", "")
+
+
 def client_ip(request: Request) -> str:
+    secret = request.headers.get("x-internal-secret", "")
+    visitor = request.headers.get("x-visitor-ip")
+    if INTERNAL_API_SECRET and visitor and hmac.compare_digest(secret.encode(), INTERNAL_API_SECRET.encode()):
+        return visitor.split(",")[0].strip()
     # Vercel overwrites x-forwarded-for with the real client IP, so it cannot be spoofed there.
     forwarded = request.headers.get("x-forwarded-for")
     return forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")

@@ -6,12 +6,14 @@ Run from the repository root after pulling the Vercel env::
     set -a; source .env.local; set +a
     PYTHONPATH=. .venv/bin/python scripts/seed_store.py [--dry-run]
 
-Idempotent: a run whose row already has an ``events_url`` is not uploaded again.
+Idempotent: each log is stored under a name that includes its content hash, so an unchanged log is not
+uploaded again, while a changed log gets a new URL (no stale CDN copy) and its old blob is deleted.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -24,22 +26,38 @@ from server.store import RunStore
 ROOTS = (Path("results/runs"), Path("results_llm/runs"))
 
 
-def upload(path: Path, pathname: str) -> str:
-    """Uploads one event log with the Vercel CLI and returns its public URL.
+def blob_cli(*args: str) -> str:
+    """Runs ``vercel blob`` with the read-write token; returns stdout+stderr.
 
-    The CLI reads ``BLOB_READ_WRITE_TOKEN`` from the inherited environment, so the token never
-    appears on a command line (where ``ps`` would show it).
+    ``vercel env pull`` also writes ``VERCEL_OIDC_TOKEN``, and the CLI refuses an OIDC token without
+    ``BLOB_STORE_ID``, so both are dropped. The CLI reads ``BLOB_READ_WRITE_TOKEN`` from the environment,
+    so the token never appears on a command line (where ``ps`` would show it).
     """
-    proc = subprocess.run(
-        ["npx", "vercel", "blob", "put", str(path), "--pathname", pathname, "--access", "public",
-         "--content-type", "application/x-ndjson", "--force"],
-        capture_output=True, text=True, check=True,
-    )
+    env = {k: v for k, v in os.environ.items() if k not in ("VERCEL_OIDC_TOKEN", "BLOB_STORE_ID")}
+    proc = subprocess.run(["npx", "vercel", "blob", *args], capture_output=True, text=True, env=env)
     out = proc.stdout + proc.stderr  # the CLI prints its "Success! <url>" line on stderr
+    if proc.returncode:
+        raise RuntimeError(f"vercel blob {args[0]} failed: {out.strip().splitlines()[-1:]}")
+    return out
+
+
+def upload(path: Path, pathname: str) -> str:
+    """Uploads one event log and returns its public URL."""
+    out = blob_cli("put", str(path), "--pathname", pathname, "--access", "public",
+                   "--content-type", "application/x-ndjson", "--force")
     match = re.search(r"https://\S+\.blob\.vercel-storage\.com/\S+", out)
     if match is None:
         raise RuntimeError(f"no blob URL in CLI output for {path}: {out!r}")
     return match.group(0)
+
+
+def blob_pathname(rid: str, log: Path) -> str:
+    """Content-addressed pathname, so a regenerated log never reuses a URL a CDN may have cached."""
+    return f"events/{rid}-{hashlib.sha256(log.read_bytes()).hexdigest()[:12]}.jsonl"
+
+
+def delete(url: str) -> None:
+    blob_cli("delete", url)
 
 
 def main() -> None:
@@ -61,15 +79,20 @@ def main() -> None:
         result = read_result(f)
         label = json.loads(f.read_text(encoding="utf-8"))["backend_label"]
         rid = run_id(result.spec, label)
-        events_url = None if args.dry_run else (store.get(rid) or {}).get("events_url")
-        if result.log_path is not None and events_url is None:
-            events_url = "(upload)" if args.dry_run else upload(result.log_path, f"events/{rid}.jsonl")
-            uploaded += 1
+        old_url = (store.get(rid) or {}).get("events_url") if store.url else None
+        events_url = old_url
+        if result.log_path is not None:
+            pathname = blob_pathname(rid, result.log_path)
+            if not (old_url and old_url.split("?")[0].endswith("/" + pathname)):
+                events_url = "(upload)" if args.dry_run else upload(result.log_path, pathname)
+                uploaded += 1
         row = {"run_id": rid, "scenario": result.spec.scenario, "condition": result.spec.condition.value,
                "backend": label, "seed": result.spec.seed, "repeat": result.spec.repeat, "source": "recorded",
                "metrics": result.metrics.model_dump(mode="json"), "events_url": events_url}
         if not args.dry_run:
             store.save(row, overwrite=True)
+            if old_url and old_url != events_url:  # only after the row points at the new blob
+                delete(old_url)
         rows += 1
         print(f"{rid}  events={'yes' if events_url else 'no'}", flush=True)
     print(f"{rows} runs, {uploaded} event logs uploaded{' (dry run)' if args.dry_run else ''}")

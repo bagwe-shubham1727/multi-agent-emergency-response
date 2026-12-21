@@ -204,6 +204,25 @@ def test_reads_have_their_own_per_ip_limit() -> None:
         app.dependency_overrides.clear()
 
 
+def test_visitor_ip_header_is_trusted_only_with_the_internal_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    from starlette.requests import Request
+
+    from server import api
+
+    def ip(headers: dict[str, str]) -> str:
+        raw = [(k.encode(), v.encode()) for k, v in headers.items()]
+        return api.client_ip(Request({"type": "http", "headers": raw, "client": ("10.0.0.1", 1)}))
+
+    edge = {"x-forwarded-for": "76.76.21.1", "x-visitor-ip": "198.51.100.7"}
+    monkeypatch.setattr(api, "INTERNAL_API_SECRET", "")
+    assert ip({**edge, "x-internal-secret": ""}) == "76.76.21.1"  # no secret configured: header ignored
+    monkeypatch.setattr(api, "INTERNAL_API_SECRET", "s3cret")
+    assert ip({**edge, "x-internal-secret": "wrong"}) == "76.76.21.1"
+    assert ip(edge) == "76.76.21.1"
+    assert ip({**edge, "x-internal-secret": "s3cret"}) == "198.51.100.7"
+    assert ip({}) == "10.0.0.1"
+
+
 def test_deep_health_check_reports_each_dependency() -> None:
     class Up:
         def ping(self) -> None: ...
