@@ -18,7 +18,7 @@ class KeyedLimiter(FakeLimiter):
         super().__init__()
         self.keys: list[str] = []
 
-    def allow(self, key: str, limit: int | None = None) -> bool:
+    def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
         if key.startswith("read:"):
             return True
         self.keys.append(key)

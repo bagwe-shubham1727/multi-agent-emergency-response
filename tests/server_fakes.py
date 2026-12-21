@@ -32,7 +32,7 @@ class FakeLimiter:
         self.calls = 0
         self.global_calls = 0
 
-    def allow(self, key: str, limit: int | None = None) -> bool:
+    def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
         if key.startswith("read:"):  # reads have their own looser limit, tested separately
             return True
         if key == "runs:global":  # the all-visitor cap, tested separately

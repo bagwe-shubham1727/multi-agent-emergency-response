@@ -115,11 +115,12 @@ class RateLimiter:
         # One pooled client (thread-safe) so each request reuses the TLS connection to Upstash.
         self._http = httpx.Client(timeout=3, headers={"Authorization": f"Bearer {token}"})
 
-    def allow(self, key: str, limit: int | None = None) -> bool:
+    def allow(self, key: str, limit: int | None = None, *, timeout: float = 3) -> bool:
         bucket = f"rl:{key}:{int(time.time()) // self.window_s}"
         try:
             res = self._http.post(
-                f"{self.url}/pipeline", json=[["INCR", bucket], ["EXPIRE", bucket, str(self.window_s)]]
+                f"{self.url}/pipeline", json=[["INCR", bucket], ["EXPIRE", bucket, str(self.window_s)]],
+                timeout=timeout,
             )
             res.raise_for_status()
             count = int(res.json()[0]["result"])  # a per-command {"error": ...} reply raises KeyError

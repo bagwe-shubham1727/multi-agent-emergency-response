@@ -50,8 +50,9 @@ async def limit_reads(request: Request, call_next: Any) -> Response:
     if path.startswith(READ_PATHS) or (path == "/api/health" and "deep" in request.query_params):
         limiter = app.dependency_overrides.get(get_limiter, get_limiter)()
         try:
+            # Reads fail open, so a stalled Upstash must cost them 0.5 s, not the 3 s that runs wait.
             allowed = limiter is None or await run_in_threadpool(limiter.allow, f"read:{client_ip(request)}",
-                                                                 READS_PER_MINUTE)
+                                                                 READS_PER_MINUTE, timeout=0.5)
         except LimiterUnavailable as error:  # fail open: reads are cheap, and Neon is not the part that is down
             log.warning("read limiter unavailable (%s); serving without it", error)
             allowed = True
@@ -117,8 +118,9 @@ def health(store: StoreDep, limiter: LimiterDep, response: Response, deep: bool 
     return {"status": "ok" if ok else "degraded", "checks": checks}
 
 
-# Recorded runs and the catalogue change only on a deploy or reseed: let Vercel's CDN serve repeats, so a
-# shared link does not cost a Neon query and two Upstash commands per view. Errors are never cached.
+# Recorded runs and the catalogue change only on a deploy or reseed: let Vercel's CDN serve repeats to
+# browsers and API clients. (Server-rendered pages fetch over the service binding with no-store, so they
+# still query.) Errors are never cached.
 # The stale window stays short: a reseed deletes replaced event logs, and a cached row must not point at one
 # for long (docs/runbook.md, "Reseed the stores").
 IMMUTABLE = "public, s-maxage=300, stale-while-revalidate=60"

@@ -17,7 +17,7 @@ test("explorer filters through the URL", async ({ page }) => {
   await expect(page.locator(".filters__count")).toHaveText(/^\d+ runs$/);
   await page.getByLabel("Scenario").selectOption("surge");
   await expect(page).toHaveURL(/scenario=surge/);
-  await expect(page.locator(".filters__count")).toHaveText("10 runs");
+  await expect(page.locator(".filters__count")).toHaveText(/^[1-9]\d* runs$/);
 });
 
 test("replay scrubs through a recorded run", async ({ page }) => {

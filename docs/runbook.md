@@ -105,8 +105,9 @@ Needed after recreating Neon or Blob, or after re-running the evaluation grid. S
 log is stored as `events/<run_id>-<sha256 prefix>.jsonl`, so an unchanged log is not uploaded again,
 while a changed one gets a new URL (no stale CDN copy) and its old blob is deleted once the row points at
 the new one. Metrics rows are always refreshed, and cached live runs are dropped (they may predate a
-metrics change). For about a minute after a reseed the CDN may still serve a row whose old log was just
-deleted; the replay then fails to load until the cache refetches.
+metrics change). For up to 6 minutes after a reseed (5 fresh, 1 stale) the CDN may still give API and
+MCP clients a row whose old log was just deleted. The site's own pages are not affected: they render
+rows uncached.
 
 ```bash
 npx vercel env pull .env.local --environment=production
@@ -135,12 +136,17 @@ PYTHONPATH=. .venv/bin/python scripts/seed_store.py             # about 6 minute
   Read it with `npx vercel logs <deployment-url>` or in the dashboard's Logs tab, filtered on `"status": 5`.
 - **Readiness:** `GET /api/health?deep=1` runs `select 1` on Neon and `PING` on Upstash, 2 s timeout each,
   and returns 503 with `{"checks": {...}}` naming the one that failed. Plain `/api/health` checks nothing
-  (liveness). Point an uptime monitor at the deep check.
+  (liveness). `.github/workflows/uptime.yml` probes it and the home page every 15 minutes; a failed run is
+  the alert (GitHub emails the owner). `gh run list --workflow uptime --limit 100` is the outside view.
 - **Errors:** set `SENTRY_DSN` in the Vercel project (Production and Preview) and redeploy; the code turns
   Sentry on only when it is set (`server/observability.py`). Then add a Sentry alert rule: any new issue, and
   more than 10 events in 5 minutes. **This is not done yet and must be done by the project owner.**
 
-Two service-level objectives, measured from the request log over a rolling 28 days:
+Two service-level objectives over a rolling 28 days. Nothing drains the function log to durable storage
+and Vercel keeps it for far less than 28 days, so today they are checked two ways: the uptime workflow's
+run history for availability over the whole window, and the request log for the hours it still holds.
+CDN hits never reach the function, so the log measures cache misses only, the slower path. Draining the
+log (Vercel Log Drains) is what makes the full window measurable.
 
 | SLO | Target | Measured as | Baseline |
 |---|---|---|---|

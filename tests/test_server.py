@@ -190,7 +190,7 @@ def test_reads_have_their_own_per_ip_limit() -> None:
         def __init__(self) -> None:
             self.seen: list[tuple[str, int | None]] = []
 
-        def allow(self, key: str, limit: int | None = None) -> bool:
+        def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
             self.seen.append((key, limit))
             return False
 
@@ -229,14 +229,14 @@ def test_deep_health_check_reports_each_dependency() -> None:
     class Up:
         def ping(self) -> None: ...
 
-        def allow(self, key: str, limit: int | None = None) -> bool:
+        def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
             return True
 
     class Down:
         def ping(self) -> None:
             raise OSError("connection refused")
 
-        def allow(self, key: str, limit: int | None = None) -> bool:
+        def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
             raise LimiterUnavailable("down")  # the read limit fails open, so the check still runs
 
     app.dependency_overrides[get_store] = Up
@@ -259,7 +259,7 @@ def test_deep_health_check_counts_against_the_read_limit() -> None:
 
         def ping(self) -> None: ...
 
-        def allow(self, key: str, limit: int | None = None) -> bool:
+        def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
             self.keys.append(key)
             return False
 
@@ -285,7 +285,7 @@ def test_ipv6_visitors_share_a_bucket_per_64() -> None:
 
 def test_global_cap_sheds_new_runs_with_503(deps: Any) -> None:
     _store, limiter = deps
-    limiter.allow = lambda key, limit=None: key != "runs:global"  # type: ignore[method-assign]
+    limiter.allow = lambda key, limit=None, **_: key != "runs:global"  # type: ignore[method-assign]
     res = client.post("/api/runs", json=RUN)
     assert res.status_code == 503 and res.headers["retry-after"] == "30"
 
@@ -355,7 +355,7 @@ def test_post_cache_hits_and_playground_count_as_reads() -> None:
         def __init__(self) -> None:
             self.reads = 0
 
-        def allow(self, key: str, limit: int | None = None) -> bool:
+        def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
             if key.startswith("read:"):
                 self.reads += 1
                 return self.reads <= 2
@@ -379,7 +379,7 @@ def test_post_cache_hits_and_playground_count_as_reads() -> None:
 class BrokenLimiter:
     limit = 10
 
-    def allow(self, key: str, limit: int | None = None) -> bool:
+    def allow(self, key: str, limit: int | None = None, **_: Any) -> bool:
         raise LimiterUnavailable("ConnectTimeout")
 
 

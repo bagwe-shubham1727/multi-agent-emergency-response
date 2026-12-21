@@ -81,7 +81,7 @@ jobs:
         if: steps.tip.outputs.skip != 'true'
         id: deploy
         run: |
-          npx --yes "$VERCEL_CLI" deploy --prod --skip-domain --yes --json --token "$VERCEL_TOKEN" \
+          npx --yes "$VERCEL_CLI" deploy --prod --skip-domain --yes --json \
             --meta githubCommitSha="$(git rev-parse HEAD)" > deploy.json
           state=$(jq -r '.deployment.readyState' deploy.json)
           url=$(jq -r '.deployment.url' deploy.json)
@@ -94,7 +94,7 @@ jobs:
           URL: ${{ steps.deploy.outputs.url }}
         run: |
           for path in '/api/health?deep=1' /api/runs/constrained-full-offline-s7380-r0; do
-            npx --yes "$VERCEL_CLI" curl "$path" --deployment "$URL" --token "$VERCEL_TOKEN" -- --fail --silent --show-error -o /dev/null
+            npx --yes "$VERCEL_CLI" curl "$path" --deployment "$URL" -- --fail --silent --show-error -o /dev/null
           done
 
   e2e:
@@ -123,21 +123,21 @@ jobs:
       - name: Record the current production deployment
         id: prev
         run: |
-          prev=$(npx --yes "$VERCEL_CLI" inspect "$PRODUCTION_URL" --json --token "$VERCEL_TOKEN" | jq -r .id)
+          prev=$(npx --yes "$VERCEL_CLI" inspect "$PRODUCTION_URL" --json | jq -r .id)
           [[ "$prev" == dpl_* ]] || { echo "::error::could not read the current production deployment"; exit 1; }
           echo "id=$prev" >> "$GITHUB_OUTPUT"
       - name: Promote the tested build
         id: promote
         env:
           URL: ${{ needs.candidate.outputs.url }}
-        run: npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout 5m --token "$VERCEL_TOKEN"
+        run: npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout 5m
       - name: Check the public domain
         run: |
           curl --fail --silent --show-error --retry 5 --retry-delay 10 --retry-all-errors -o /dev/null \
             "$PRODUCTION_URL/api/health?deep=1"
           curl --fail --silent --show-error --retry 3 --retry-delay 5 -o /dev/null "$PRODUCTION_URL/"
       - name: Roll back to the previous production deployment
-        if: failure() && steps.promote.outcome == 'success'
+        if: failure() && steps.promote.outcome != 'skipped'  # a timed-out promote may still have moved the alias
         env:
           PREV: ${{ steps.prev.outputs.id }}  # by id: "the previous deployment" may not be the one we replaced
-        run: npx --yes "$VERCEL_CLI" rollback "$PREV" --yes --timeout 5m --token "$VERCEL_TOKEN"
+        run: npx --yes "$VERCEL_CLI" rollback "$PREV" --yes --timeout 5m
