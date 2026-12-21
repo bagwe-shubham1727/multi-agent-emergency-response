@@ -39,7 +39,7 @@ export function RunPanel() {
     >
       <div className="panel__head">
         <h2 className="panel__title">Run the city for 180 minutes</h2>
-        <span className="chip chip--cool">rule policy, live</span>
+        <span className="chip chip--accent">rule policy, live</span>
       </div>
 
       <fieldset className="run-panel__field">
@@ -86,7 +86,7 @@ export function RunPanel() {
         {readings.map(([label, value]) => (
           <div key={label} className="readings__cell">
             <dt>{label}</dt>
-            <dd className={`measured${run.isPending ? " is-pending" : ""}`}>{run.isSuccess ? value : "–"}</dd>
+            <dd className={`measured${run.isPending ? " is-pending" : ""}`}>{run.isSuccess ? value : "-"}</dd>
           </div>
         ))}
       </dl>

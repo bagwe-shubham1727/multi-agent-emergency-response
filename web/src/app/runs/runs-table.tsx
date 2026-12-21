@@ -97,7 +97,7 @@ export function RunsTable() {
                   <td className="measured num">{fmt.rate(r.metrics.survival_weighted_score)}</td>
                   <td className="measured num">{fmt.rate(r.metrics.red_in_window_rate)}</td>
                   <td className="measured num">{fmt.min(r.metrics.response_time_mean_min)}</td>
-                  <td>{r.events_url ? <span className="chip chip--cool">log</span> : null}</td>
+                  <td>{r.events_url ? <span className="chip chip--accent">log</span> : null}</td>
                 </tr>
               ))}
             </tbody>

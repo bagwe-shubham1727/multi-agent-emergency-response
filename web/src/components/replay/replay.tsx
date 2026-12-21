@@ -112,7 +112,7 @@ function Player({ data }: { data: ReplayData }) {
             <ol className="trail">
               {trail.map((e) => (
                 <li key={e.seq} className={e.tone === "person" ? "trail--person" : undefined}>
-                  <span className="measured trail__t">t {e.t.toFixed(1)}</span>
+                  <span className="trail__t">t {e.t.toFixed(1)}</span>
                   <span className="trail__who">{e.who}</span>
                   <span className="measured">{e.what}</span>
                   {e.why && <q className="trail__why">{e.why}</q>}
