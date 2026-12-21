@@ -1,0 +1,111 @@
+name: deploy
+
+# Continuous delivery: every push to main that passes `ci` goes to production, in stages, so a broken build
+# never takes the domain:
+#   1. build a production deployment without assigning the domain (--skip-domain),
+#   2. check its deep health and one recorded run,
+#   3. run the Playwright smoke tests against it,
+#   4. promote it (alias only, no rebuild: the tested build is the one that goes live),
+#   5. check the public domain, and roll back to the previous production deployment if that fails.
+# Needs repo secrets VERCEL_TOKEN and VERCEL_AUTOMATION_BYPASS_SECRET (docs/runbook.md, "Deploy and roll back").
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:  # redeploy main by hand; still runs every check
+
+permissions:
+  contents: read
+
+# One deploy at a time, never cancelled halfway (a cancelled promote could leave the alias mid-move);
+# a newer queued run replaces an older queued one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  VERCEL_CLI: vercel@65.15.0
+  # Not secret: they name the project; the token is what grants access.
+  VERCEL_ORG_ID: team_SBCkW7xDhEWMzWSJtPl6Qyvf
+  VERCEL_PROJECT_ID: prj_TklCtIyCVM3sj387Za6kgfV53ivf
+  PRODUCTION_URL: https://multi-agent-emergency-response.vercel.app
+
+jobs:
+  candidate:
+    # Only a green ci run on a push to this repo's main: `branches` matches by name alone, so a fork's
+    # pull request from a branch called main must not deploy with this repo's secrets.
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - name: Require secrets
+        env:
+          BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          [ -n "$VERCEL_TOKEN" ] || { echo "::error::repo secret VERCEL_TOKEN is not set (see docs/runbook.md)"; exit 1; }
+          [ -n "$BYPASS" ] || { echo "::error::repo secret VERCEL_AUTOMATION_BYPASS_SECRET is not set"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}  # exactly the commit ci tested
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: 24
+      - name: Build a production deployment (domain not assigned yet)
+        id: deploy
+        run: |
+          npx --yes "$VERCEL_CLI" deploy --prod --skip-domain --yes --json --token "$VERCEL_TOKEN" \
+            --meta githubCommitSha="$(git rev-parse HEAD)" > deploy.json
+          state=$(jq -r '.deployment.readyState' deploy.json)
+          url=$(jq -r '.deployment.url' deploy.json)
+          [ "$state" = READY ] && [[ "$url" == https://* ]] || { echo "::error::deploy not ready: $state"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Candidate: $url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the candidate's dependencies and data
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          for path in '/api/health?deep=1' /api/runs/constrained-full-offline-s7380-r0; do
+            npx --yes "$VERCEL_CLI" curl "$path" --deployment "$URL" --token "$VERCEL_TOKEN" -- --fail --silent --show-error -o /dev/null
+          done
+
+  e2e:
+    needs: candidate
+    uses: ./.github/workflows/e2e.yml
+    with:
+      base_url: ${{ needs.candidate.outputs.url }}
+    secrets: inherit
+
+  promote:
+    needs: [candidate, e2e]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ env.PRODUCTION_URL }}
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
+        with:
+          node-version: 24
+      - name: Promote the tested build
+        id: promote
+        env:
+          URL: ${{ needs.candidate.outputs.url }}
+        run: npx --yes "$VERCEL_CLI" promote "$URL" --yes --timeout 5m --token "$VERCEL_TOKEN"
+      - name: Check the public domain
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-delay 10 --retry-all-errors -o /dev/null \
+            "$PRODUCTION_URL/api/health?deep=1"
+          curl --fail --silent --show-error --retry 3 --retry-delay 5 -o /dev/null "$PRODUCTION_URL/"
+      - name: Roll back to the previous production deployment
+        if: failure() && steps.promote.outcome == 'success'
+        run: npx --yes "$VERCEL_CLI" rollback --yes --timeout 5m --token "$VERCEL_TOKEN"

@@ -42,6 +42,28 @@ When a dependency fails the API degrades instead of returning 500s:
 
 ## Deploy and roll back
 
+Pushes to `main` deploy themselves. When `ci` passes on a push, `.github/workflows/deploy.yml`:
+1. builds a production deployment without assigning the domain (`--skip-domain`);
+2. checks its deep health and one recorded run;
+3. runs the Playwright smoke tests (`e2e.yml`) against it;
+4. promotes that same build to the domain;
+5. checks the public domain, and runs `vercel rollback` if that fails.
+
+A failure at any step before 4 leaves production untouched. Deploys run one at a time and are never
+cancelled halfway. To redeploy `main` by hand: Actions → deploy → Run workflow.
+
+It needs two repository secrets:
+
+| Secret | Where it comes from |
+|---|---|
+| `VERCEL_TOKEN` | vercel.com → Account Settings → Tokens, scoped to this team |
+| `VERCEL_AUTOMATION_BYPASS_SECRET` | Project → Settings → Deployment Protection → Protection Bypass for Automation |
+
+Set each with `gh secret set <NAME>` (it prompts for the value). The project and team IDs are in the
+workflow itself: they name the project but grant nothing.
+
+By hand, the same steps:
+
 ```bash
 npx vercel deploy                 # preview (protected by Vercel Authentication)
 npx vercel deploy --prod          # production

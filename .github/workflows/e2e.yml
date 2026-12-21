@@ -1,9 +1,14 @@
 name: e2e
 
-# Playwright smoke tests against a deployed site. Runs on every successful Vercel deployment once
-# the Vercel GitHub integration is connected, or by hand against any URL.
+# Playwright smoke tests against a deployed site: called by `deploy` on each production candidate,
+# run on Vercel deployment_status events if the Vercel GitHub integration is ever connected, or by hand.
 on:
   deployment_status:
+  workflow_call:
+    inputs:
+      base_url:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       base_url:
@@ -15,7 +20,8 @@ permissions:
 
 jobs:
   smoke:
-    if: github.event_name == 'workflow_dispatch' || github.event.deployment_status.state == 'success'
+    # inputs.base_url is set by workflow_call and workflow_dispatch; github.event_name is the caller's event.
+    if: inputs.base_url != '' || github.event.deployment_status.state == 'success'
     runs-on: ubuntu-latest
     defaults:
       run:
