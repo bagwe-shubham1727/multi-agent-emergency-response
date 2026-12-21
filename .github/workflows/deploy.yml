@@ -85,7 +85,8 @@ jobs:
             --meta githubCommitSha="$(git rev-parse HEAD)" > deploy.json
           state=$(jq -r '.deployment.readyState' deploy.json)
           url=$(jq -r '.deployment.url' deploy.json)
-          [ "$state" = READY ] && [[ "$url" == https://* ]] || { echo "::error::deploy not ready: $state"; exit 1; }
+          url="https://${url#https://}"  # the API may give a bare host
+          [ "$state" = READY ] && [[ "$url" == https://*.vercel.app ]] || { echo "::error::deploy not ready: $state"; exit 1; }
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "Candidate: $url" >> "$GITHUB_STEP_SUMMARY"
       - name: Check the candidate's dependencies and data
