@@ -38,6 +38,7 @@ test("playground reports a rejected key without echoing it", async ({ page }) =>
   await expect(page.getByLabel("Decision")).toBeEnabled({ timeout: 30_000 });
   await page.getByLabel("Your OpenAI API key").fill(key);
   await page.getByRole("button", { name: "Ask the agent" }).click();
-  await expect(page.getByRole("alert")).toContainText("does not look like an OpenAI API key", { timeout: 30_000 });
+  const rejected = page.getByRole("alert").filter({ hasText: "does not look like an OpenAI API key" });
+  await expect(rejected).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("body")).not.toContainText(key);
 });
